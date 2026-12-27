@@ -123,7 +123,8 @@ with the language and forced or SDH flags in their names, such as `Movie.en.forc
 Posters show their resolution and HDR in a corner. A movie's page gives each copy a File card of tiles, as MediaFlo's
 File card does: Video, with **Fast start** or **Not fast start** for MP4s, Audio, Language, Subtitles, Length, and
 Bitrate. A show's page sums up its episodes in the same tiles, and clicking an episode's chip opens its own card, with
-its title, plot, tiles, and the fields it lacks.
+its title, plot, tiles, and the fields it lacks. Episode stills beside the videos scroll sideways with the mouse wheel, the arrows at
+each end, or the scroll bar under them.
 
 **Advanced**, beside the filters, opens a second row that picks titles by **Resolution**, **Video**, **HDR**,
 **Audio**, **Audio language**, and **Subtitles** (by language, none, or files beside the video), in every tab; while
