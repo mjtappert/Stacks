@@ -2,7 +2,7 @@
 
 **Your whole library, on the shelf.**
 
-Version **0.1.2** · **Beta**.
+Version **0.2.0** · **Beta**.
 
 ![Stacks showing a library's movies as posters](docs/screenshots/movies-light.png)
 
@@ -19,7 +19,7 @@ units.
 ## Install
 
 In MediaFlo, open **Settings → Plugins → Install a plugin** and enter `mjtappert/Stacks`, or install
-`Stacks-0.1.2.zip` from the latest [release](https://github.com/mjtappert/Stacks/releases).
+`Stacks-0.2.0.zip` from the latest [release](https://github.com/mjtappert/Stacks/releases).
 
 ## Libraries
 
@@ -106,9 +106,42 @@ MediaFlo's fields is filled across the library.
 
 ![A show's page in Stacks with its metadata and the fields its episodes lack](docs/screenshots/metadata-light.png)
 
+## Video, audio, and subtitles
+
+With **Read video, audio, and subtitle details** on in settings, as it is unless you turn it off, the pass after the
+file scan also reads each video's tracks, with the same FFprobe run as its tags: the video codec (H265), resolution
+(4K, 1080p), HDR (HDR10, HLG, Dolby Vision) and bit depth, each audio track's format (Dolby TrueHD + Atmos,
+DTS-HD Master Audio), channels, and language, its subtitle tracks, and subtitle files beside it or in a Subs folder,
+with the language and forced or SDH flags in their names, such as `Movie.en.forced.srt`.
+
+Posters show their resolution and HDR in a corner, a movie's files each have a line of details, and a title's page
+sums up what its videos have between them. A second row of filters, above the posters in every tab, picks titles by
+**Resolution**, **Video**, **HDR**, **Audio**, **Audio language**, and **Subtitles** (by language, none, or files beside
+the video), and **Sort** has **Highest resolution first**.
+
+![Stacks' movies filtered to 4K](docs/screenshots/filters-light.png)
+
+## Posters
+
+A poster's warning badge counts what it has to look at; **Show the warning badge on posters with something to look
+at** in settings turns it off, and Needs a look still lists them. With metadata read, a ring in the other corner shows
+how much of MediaFlo's fields the title has, and turns from red to orange, yellow, and green as it fills.
+
+## Library and backups
+
+Stacks keeps the library it found in an SQLite database in MediaFlo's app data, a row for each title, so metadata and
+details show on the posters as they're read rather than at the end, and a stopped read keeps what it read. Stacks
+0.1.2's JSON files move into it the first time 0.2.0 opens.
+
+**Back up the library before each scan**, on unless turned off, copies the database before a scan saves, at most once
+an hour, so a scan that finds a library empty, as when a NAS isn't mounted, can be undone. **Keep** chooses how many to
+keep (the newest 3 to 50) or for how long (a week to a year). The settings list each backup with when it was made, its
+shows, movies, and size; **Restore…** puts one back after backing up the library as it is, so a restore can be undone
+too. **Back up now** makes one at any time. Clearing the cache keeps the backups.
+
 ## Cache
 
-Stacks keeps the library it found and small copies of its artwork in MediaFlo's app data. Settings show how much
+Stacks keeps the library it found and small copies of its artwork in MediaFlo's app data, beside its backups. Settings show how much
 space they take; **Clear cache…** removes them, and the next scan reads everything again. Your own files are never
 touched.
 

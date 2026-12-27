@@ -167,7 +167,8 @@ class ScanTests(unittest.TestCase):
         stacks.action("scan", {}, self.host)
         cache = json.loads(stacks.query("cache", {}, self.host))
         self.assertGreater(cache["bytes"], 0)
-        self.assertEqual(cache["files"], 5)
+        # The three artwork copies and the database.
+        self.assertEqual(cache["files"], 4)
         stacks.query("clearCache", {}, self.host)
         self.assertEqual(json.loads(stacks.query("cache", {}, self.host))["files"], 0)
         self.assertEqual(stacks.query("library", {}, self.host), "{}")
@@ -180,11 +181,20 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(len(self.title("Harbor Lights")["seasons"]), 2)
         self.assertEqual(stacks.query("title", {"key": "no such title"}, self.host), "")
 
-    def test_a_library_saved_by_0_1_0_still_opens(self):
+    def test_a_library_saved_in_json_by_0_1_2_moves_into_the_database(self):
         stacks.action("scan", {}, self.host)
-        stacks.shelf_file(self.host).unlink()
+        stacks.action("metadata", {"mode": "nfo"}, self.host)
+        data, found = stacks.load(self.host), stacks.readings(self.host)
+        for suffix in ("", "-wal", "-shm"):
+            Path(str(stacks.database_file(self.host)) + suffix).unlink(missing_ok=True)
+        (self.host.data_folder / "library.json").write_text(json.dumps(data), encoding="utf-8")
+        (self.host.data_folder / "shelf.json").write_text("{}", encoding="utf-8")
+        (self.host.data_folder / "metadata.json").write_text(json.dumps(found), encoding="utf-8")
+        self.assertEqual(len(self.library()["titles"]), 5)
         self.assertNotIn("seasons", self.library()["titles"][0])
-        self.assertTrue(stacks.shelf_file(self.host).exists())
+        self.assertEqual(stacks.readings(self.host), found)
+        self.assertEqual(sorted(path.name for path in self.host.data_folder.iterdir() if path.suffix == ".json"), [])
+        self.assertEqual(json.loads(stacks.action("scan", {}, self.host))["reused"], 5)
 
     def test_server_folders_are_found_under_the_folder_chosen_for_them(self):
         # The server sees the share at /volume1/video; this computer has it mounted at <root>.
@@ -284,9 +294,131 @@ class ScanTests(unittest.TestCase):
         # Reading the shows left what was read for the films.
         self.assertIn("metadata", self.title("Dune"))
         self.assertIn("metadata", self.title("Harbor Lights"))
-        saved = json.loads(stacks.meta_file(self.host).read_text(encoding="utf-8"))
+        saved = stacks.readings(self.host)
         self.assertIn(str(self.root / "Movies/Kids/Dune (2021)/Dune (2021).mp4"), saved)
         self.assertIn(str(self.root / "TV/Harbor Lights (2019)/Season 01/Harbor Lights - S01E01.mkv"), saved)
+
+    def test_a_library_folder_named_for_a_collection_is_that_collection(self):
+        # Plex's Movies library in two folders, movies/General and movies/Additional, both MediaFlo collections.
+        for name in ("General/Arrival (2016)/Arrival (2016).mkv", "General/Dune (2021)/Dune (2021).mkv",
+                     "Additional/Heat (1995)/Heat (1995).mkv"):
+            (self.root / "movies" / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / "movies" / name).write_bytes(b"x")
+        self.host.libraries = lambda: {"saveLocation": "", "collections": ["General", "Additional"], "server": {
+            "kind": "plex", "name": "Plex", "error": "", "libraries": [
+                {"name": "Movies", "kind": "movies", "paths": [str(self.root / "movies/General"), str(self.root / "movies/Additional")]}]}}
+        stacks.action("scan", {}, self.host)
+        self.assertEqual(sorted((title["title"], title["collection"]) for title in self.library()["titles"]),
+                         [("Arrival", "General"), ("Dune", "General"), ("Heat", "Additional")])
+
+    def test_backups_open_by_address_on_every_system(self):
+        address = stacks.read_only(self.host.data_folder / "backups" / "stacks-1.db")
+        self.assertTrue(address.startswith("file:///") and address.endswith("/backups/stacks-1.db?mode=ro"), address)
+
+    def test_a_scan_backs_up_the_library_before_it_saves_at_most_once_an_hour(self):
+        stacks.action("scan", {}, self.host)
+        self.assertEqual(stacks.backup_files(self.host), [])
+        stacks.action("scan", {}, self.host)
+        self.assertEqual(len(stacks.backup_files(self.host)), 1)
+        stacks.action("scan", {}, self.host)
+        self.assertEqual(len(stacks.backup_files(self.host)), 1)
+        stacks.action("scan", {"backups": False}, self.host)
+        with patch("stacks.BACKUP_EVERY", 0):
+            stacks.action("scan", {"backups": False}, self.host)
+            self.assertEqual(len(stacks.backup_files(self.host)), 1)
+            stacks.action("scan", {}, self.host)
+        self.assertEqual(len(stacks.backup_files(self.host)), 2)
+        listed = json.loads(stacks.query("backups", {}, self.host))
+        self.assertEqual([(entry["shows"], entry["movies"]) for entry in listed["backups"]], [(2, 3), (2, 3)])
+        self.assertGreater(listed["bytes"], 0)
+
+    def test_backups_keep_the_newest_or_those_young_enough(self):
+        stacks.action("scan", {}, self.host)
+        for _ in range(4):
+            stacks.backup(self.host, "count:3")
+        self.assertEqual(len(stacks.backup_files(self.host)), 3)
+        old = stacks.backup_files(self.host)[-1]
+        os.utime(old, (time.time() - 10 * 86400,) * 2)
+        stacks.backup(self.host, "days:7")
+        self.assertNotIn(old, stacks.backup_files(self.host))
+        self.assertEqual(len(stacks.backup_files(self.host)), 3)
+        self.assertEqual((stacks.keep_rule("days:30"), stacks.keep_rule("junk"), stacks.keep_rule("count:0")),
+                         (("days", 30), ("count", 10), ("count", 1)))
+
+    def test_a_backup_is_restored_after_the_library_as_it_is_is_backed_up(self):
+        stacks.action("scan", {}, self.host)
+        stacks.action("metadata", {"mode": "nfo"}, self.host)
+        made = json.loads(stacks.action("backup", {}, self.host))["backup"]
+        # The NAS wasn't there: the next scan finds nothing.
+        self.host.libraries = lambda: {"saveLocation": "", "collections": [], "server": {"kind": "plex", "name": "Plex", "error": "",
+                                       "libraries": [{"name": "Films", "kind": "movies", "paths": ["/volume1/video/Movies"]}]}}
+        stacks.action("scan", {"backups": False}, self.host)
+        self.assertEqual(self.library()["titles"], [])
+        result = json.loads(stacks.action("restore", {"name": made}, self.host))
+        self.assertEqual(result["restored"], made)
+        self.assertEqual(len(self.library()["titles"]), 5)
+        self.assertIn("metadata", self.title("Dune"))
+        # The empty library it replaced is a backup of its own, so the restore can be undone.
+        self.assertEqual(len(stacks.backup_files(self.host)), 1 + (result["backup"] != ""))
+        for name in ("../stacks.db", "nothing.db"):
+            with self.assertRaises(ValueError):
+                stacks.action("restore", {"name": name}, self.host)
+
+    def test_titles_saved_since_a_time_are_asked_for(self):
+        stacks.action("scan", {}, self.host)
+        since = json.loads(stacks.query("library", {}, self.host))["now"]
+        self.assertEqual(json.loads(stacks.query("changes", {"since": since}, self.host))["titles"], [])
+        dune = self.title("Dune")
+        dune["year"] = "2024"
+        time.sleep(0.01)
+        stacks.update_titles(self.host, [dune])
+        changed = json.loads(stacks.query("changes", {"since": since}, self.host))["titles"]
+        self.assertEqual([(title["title"], title["year"]) for title in changed], [("Dune", "2024")])
+
+    def test_tracks_are_read_as_mediaflo_names_them(self):
+        data = json.loads((HERE / "tests/fixtures/ffprobe-streams.json").read_text(encoding="utf-8"))
+        media = stacks.media_of(data)
+        self.assertEqual({key: media["video"][key] for key in ("codec", "resolution", "bitDepth", "hdr")},
+                         {"codec": "H265", "resolution": "2160p", "bitDepth": 10, "hdr": ""})
+        self.assertEqual([(track["codec"], track["channels"], track["language"], track["default"]) for track in media["audio"]],
+                         [("Dolby Digital Plus (E-AC-3)", "5.1", "ENG", True), ("AAC", "1.0", "FRA", False)])
+        self.assertEqual([(track["format"], track["language"]) for track in media["subtitles"]], [("SRT", "SPA")])
+        self.assertEqual(stacks.audio_name({"codec_name": "truehd", "profile": "Dolby TrueHD + Dolby Atmos"}), "Dolby TrueHD + Atmos")
+        self.assertEqual(stacks.audio_name({"codec_name": "dts", "profile": "DTS-HD MA"}), "DTS-HD Master Audio")
+        hdr = {"streams": [{"codec_type": "video", "codec_name": "hevc", "width": 1920, "height": 800, "color_transfer": "smpte2084",
+                            "side_data_list": [{"side_data_type": "DOVI configuration record"}]}]}
+        self.assertEqual((stacks.media_of(hdr)["video"]["resolution"], stacks.media_of(hdr)["video"]["hdr"]), ("1080p", "Dolby Vision"))
+
+    def test_subtitle_files_beside_a_video_are_found_with_their_languages(self):
+        folder = self.root / "Movies/Arrival (2016)"
+        for name in ("Arrival (2016).en.srt", "Arrival (2016).eng.forced.srt", "Arrival (2016).French.SDH.ass", "Other.de.srt",
+                     "Subs/Arrival (2016).es.srt"):
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text("1", encoding="utf-8")
+        found = stacks.sidecars(folder / "Arrival (2016).mkv", {})
+        self.assertEqual([(entry["name"], entry["language"], entry["forced"], entry["sdh"]) for entry in found],
+                         [("Arrival (2016).en.srt", "ENG", False, False), ("Arrival (2016).eng.forced.srt", "ENG", True, False),
+                          ("Arrival (2016).es.srt", "SPA", False, False), ("Arrival (2016).French.SDH.ass", "FRA", False, True)])
+
+    def test_details_are_read_without_metadata_and_summed_up_for_filters(self):
+        stacks.action("scan", {}, self.host)
+        (self.root / "Movies/Arrival (2016)/Arrival (2016).en.srt").write_text("1", encoding="utf-8")
+        answer = json.loads((HERE / "tests/fixtures/ffprobe-streams.json").read_text(encoding="utf-8"))
+        self.host.tool = lambda name: "ffprobe"
+        with patch("stacks.probe", return_value=answer) as probed:
+            stacks.action("metadata", {"mode": "off", "details": True}, self.host)
+        self.assertTrue(all(call.kwargs.get("streams") for call in probed.call_args_list))
+        arrival = self.title("Arrival")
+        self.assertNotIn("metadata", arrival)
+        self.assertNotIn("metadata", {issue["kind"] for issue in arrival["issues"]})
+        self.assertEqual(arrival["files"][0]["media"]["video"]["codec"], "H265")
+        self.assertEqual([entry["name"] for entry in arrival["files"][0]["sidecars"]], ["Arrival (2016).en.srt"])
+        shelf = next(title for title in self.library()["titles"] if title["title"] == "Arrival")
+        self.assertEqual({key: shelf["tech"][key] for key in ("resolutions", "videoCodecs", "audioLanguages", "subtitleLanguages", "sidecars", "best")},
+                         {"resolutions": ["2160p"], "videoCodecs": ["H265"], "audioLanguages": ["ENG", "FRA"],
+                          "subtitleLanguages": ["ENG", "SPA"], "sidecars": 1, "best": stacks.RESOLUTION_RANK["2160p"]})
+        # Nothing to read: neither metadata nor details.
+        self.assertEqual(json.loads(stacks.action("metadata", {"mode": "off", "details": False}, self.host)), {"stopped": True})
 
     def test_without_a_server_the_save_location_and_added_folders_are_read(self):
         self.host.libraries = lambda: {"saveLocation": str(self.root / "Movies"), "collections": [],
@@ -349,11 +481,18 @@ class WindowTests(unittest.TestCase):
         self.addCleanup(libraries.stop)
         self.added = []
         settings = QSettings(str(Path(folder.name) / "settings.ini"), QSettings.Format.IniFormat)
+        # Each test starts without the library, its backups, or its artwork from the one before.
+        import shutil
+        shutil.rmtree(UploadHost(load_plugin(HERE)).data_folder, ignore_errors=True)
         self.dialog = TranscoderDialog(load_plugin(HERE), settings)
         self.dialog.owner = SimpleNamespace(add_paths=self.added.extend, busy=False)
         self.addCleanup(self.dialog.deleteLater)
         top = self.dialog.view.rootObject()
         self.root_item = next((item for item in walk(top) if item.property("library") is not None), top)
+
+    def dialog_data(self):
+        """The plugin's data folder, where its worker keeps the library."""
+        return UploadHost(load_plugin(HERE)).data_folder
 
     def evaluate(self, expression):
         value = QQmlExpression(QQmlEngine.contextForObject(self.root_item), self.root_item, expression).evaluate()
@@ -363,12 +502,20 @@ class WindowTests(unittest.TestCase):
     def item(self, name):
         return next(item for item in walk(self.root_item) if item.objectName() == name)
 
+    def pump(self, seconds):
+        """Run the window for a while, letting go of Python as MediaFlo's event loop does, so the plugin's worker
+        runs; QTest.qWait() keeps hold of it and the worker waits for each turn."""
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(0.005)
+
     def wait_for_scan(self):
         deadline = time.monotonic() + 20
-        QTest.qWait(100)
+        self.pump(0.1)
         while self.evaluate("root.scanning") and time.monotonic() < deadline:
-            QTest.qWait(50)
-        QTest.qWait(100)
+            self.pump(0.02)
+        self.pump(0.1)
 
     def test_the_first_open_scans_and_shows_the_posters(self):
         self.wait_for_scan()
@@ -480,6 +627,89 @@ class WindowTests(unittest.TestCase):
         QTest.qWait(30)
         self.assertNotIn("Dune", [row["title"]["title"] for row in self.evaluate("root.problems") if row["issue"]["kind"] == "metadata"])
         self.assertTrue(self.evaluate("root.titles.find(title => title.title === 'Dune').metadata !== undefined"))
+
+    def test_backups_are_made_listed_and_restored_from_settings(self):
+        self.wait_for_scan()
+        self.evaluate("root.showSettings = true; root.loadBackups()")
+        self.pump(0.05)
+        self.assertTrue(self.item("backupsCard").isVisible())
+        # An earlier test's scan may still be ending, and back up the library as it goes.
+        before = len(self.evaluate("root.backups.backups"))
+        self.item("backUpNow").clicked.emit()
+        self.wait_for_scan()
+        self.assertEqual(len(self.evaluate("root.backups.backups")), before + 1)
+        self.evaluate("root.library = ({ titles: [], libraries: [], collections: [] })")
+        self.pump(0.05)
+        self.item("restoreBackup_0").clicked.emit()
+        self.pump(0.05)
+        self.item("restoreBackupNow_0").clicked.emit()
+        self.wait_for_scan()
+        self.assertEqual(self.evaluate("root.titles.length"), 5)
+
+    def test_metadata_shows_as_it_is_read(self):
+        self.wait_for_scan()
+        self.evaluate("root.fetchChanges()")
+        dune = json.loads(stacks.full_title(SimpleNamespace(data_folder=self.dialog_data()), self.evaluate("root.titles.find(title => title.title === 'Dune').key")))
+        dune["year"] = "2024"
+        time.sleep(0.01)
+        stacks.update_titles(SimpleNamespace(data_folder=self.dialog_data()), [dune])
+        self.evaluate("root.fetchChanges()")
+        self.assertEqual(self.evaluate("root.titles.find(title => title.title === 'Dune').year"), "2024")
+
+    def put_details(self):
+        """Give Arrival a 4K HDR10 video and Dune a 1080p one, as the details pass would."""
+        folder = self.dialog_data()
+        host = SimpleNamespace(data_folder=folder)
+        for name, resolution, hdr, audio in (("Arrival", "2160p", ["HDR10"], ["ENG"]), ("Dune", "1080p", [], ["ENG", "JPN"])):
+            key = self.evaluate(f"root.titles.find(title => title.title === '{name}').key")
+            title = json.loads(stacks.full_title(host, key))
+            title["tech"] = {"resolutions": [resolution], "videoCodecs": ["H265"], "hdr": hdr, "audioCodecs": ["AAC"], "audioLanguages": audio,
+                             "subtitleLanguages": [], "sidecars": 0, "subtitles": 0, "best": stacks.RESOLUTION_RANK[resolution]}
+            title["metadata"] = {"percent": 40 if name == "Dune" else 0, "missing": [], "fields": 10, "sources": [], "details": {}}
+            stacks.update_titles(host, [title])
+        self.evaluate("root.load()")
+
+    def test_details_filter_every_tab_and_show_on_posters(self):
+        self.wait_for_scan()
+        self.evaluate("root.save({ metadata: 'nfo' })")
+        self.put_details()
+        self.pump(0.05)
+        self.assertTrue(self.item("detailsFilters").isVisible())
+        self.evaluate("root.resolutionFilter = '2160p'")
+        self.assertEqual(self.evaluate("root.movies.map(title => title.title)"), ["Arrival"])
+        self.assertEqual(self.evaluate("root.shows.length"), 0)
+        self.assertEqual(sorted({row["title"]["title"] for row in self.evaluate("root.problems")}), ["Arrival"])
+        self.evaluate("root.resolutionFilter = ''; root.hdrFilter = 'none'")
+        self.assertEqual(self.evaluate("root.movies.map(title => title.title)"), ["Dune"])
+        self.evaluate("root.hdrFilter = ''; root.audioLanguageFilter = 'JPN'")
+        self.assertEqual(self.evaluate("root.movies.map(title => title.title)"), ["Dune"])
+        self.evaluate("root.audioLanguageFilter = ''; root.sortBy = 'resolution'")
+        self.assertEqual(self.evaluate("root.movies.map(title => title.title)")[:2], ["Arrival", "Dune"])
+        self.pump(0.05)
+        badges = [item for item in walk(self.root_item) if item.objectName() == "qualityBadge" and item.isVisible()]
+        self.assertEqual(len(badges), 2)
+        rings = [item.property("percent") for item in walk(self.root_item) if item.objectName() == "metadataRing" and item.isVisible()]
+        self.assertEqual(sorted(rings), [60, 100])
+        # The warning badge can be turned off; Needs a look still lists the problems.
+        self.assertTrue(any(item.isVisible() for item in walk(self.root_item) if item.objectName() == "issueBadge"))
+        self.evaluate("root.save({ issueBadges: false })")
+        self.pump(0.05)
+        self.assertFalse(any(item.isVisible() for item in walk(self.root_item) if item.objectName() == "issueBadge"))
+        self.assertGreater(len(self.evaluate("root.problems")), 0)
+        key = self.evaluate("root.titles.find(title => title.title === 'Arrival').key")
+        self.evaluate(f"root.openKey = {key!r}")
+        self.pump(0.05)
+        self.assertTrue(self.item("detailTech").isVisible())
+        # Turned off, the details aren't shown or filtered by.
+        self.evaluate("root.openKey = ''; root.resolutionFilter = '2160p'; root.save({ mediaDetails: false })")
+        self.pump(0.05)
+        self.assertEqual(len(self.evaluate("root.movies")), 3)
+        self.assertFalse(self.item("detailsFilters").isVisible())
+
+    def test_artwork_on_windows_is_found_by_address(self):
+        self.assertEqual(self.evaluate("root.fileUrl('V:\\\\movies\\\\General\\\\Heat (1995)\\\\poster.jpg')"),
+                         "file:///V:/movies/General/Heat%20(1995)/poster.jpg")
+        self.assertEqual(self.evaluate("root.fileUrl('/mnt/video/a b.jpg')"), "file:///mnt/video/a%20b.jpg")
 
     def test_the_cache_shows_its_size_and_clears(self):
         self.wait_for_scan()

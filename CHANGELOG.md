@@ -2,6 +2,26 @@
 
 Stacks releases, newest first.
 
+## 0.2.0
+
+- **Video, audio, and subtitles.** On unless turned off, the pass after the file scan reads each video's codec,
+  resolution, HDR, and bit depth, its audio tracks' formats, channels, and languages, its subtitle tracks, and
+  subtitle files beside it or in a Subs folder. Posters show their resolution and HDR, a movie's files and a show's
+  episodes have their details, and a title's page sums them up.
+- **Filters for them, in every tab.** Resolution, video codec, HDR, audio format, audio language, and subtitles (by
+  language, none, or files beside the video), and Highest resolution first to sort by.
+- **Metadata ring.** Posters show how much of MediaFlo's fields a title has in a ring that turns from red to green, in
+  the corner opposite the warning badge, which settings can now turn off.
+- **Shows metadata as it's read.** The library is kept in an SQLite database, a row for each title, so posters,
+  pages, and Needs a look fill in while the metadata and details are read, and a stopped read keeps what it read.
+  The JSON files of 0.1.2 move into it on the first open.
+- **Backups.** Before each scan, at most once an hour, Stacks backs up the library, so a scan that found a NAS
+  missing can be undone. Keep the newest 3 to 50, or a week to a year of them. Settings list the backups with what
+  each holds; Restore… backs up the library as it is first. Back up now makes one at any time. On unless turned off.
+- **Collections from library folders.** A library whose folders are named for MediaFlo collections, such as
+  movies/General and movies/Additional, gives each title its folder's collection, so the Collection filter finds them.
+- **Windows.** Posters and artwork show for libraries on drive letters such as V:, and backups open there too.
+
 ## 0.1.2
 
 - **Metadata.** After the file scan, Stacks can read the tags inside each video, its .nfo files, or both, and show
