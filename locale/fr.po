@@ -1,0 +1,494 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: fr\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+msgid "Small"
+msgstr "Petite"
+
+msgid "Standard"
+msgstr "Standard"
+
+msgid "Large"
+msgstr "Grande"
+
+msgid "Maximize"
+msgstr "Agrandir"
+
+msgid "Full screen"
+msgstr "Plein écran"
+
+msgid "Episode there twice"
+msgstr "Épisode en double"
+
+msgid "In more than one quality"
+msgstr "En plusieurs qualités"
+
+msgid "Missing episodes"
+msgstr "Épisodes manquants"
+
+msgid "In another season's folder"
+msgstr "Dans le dossier d’une autre saison"
+
+msgid "No season and episode"
+msgstr "Ni saison ni épisode"
+
+msgid "More than one copy"
+msgstr "Plusieurs exemplaires"
+
+msgid "Year differs from its folder"
+msgstr "Année différente de son dossier"
+
+msgid "Not in a folder of its own"
+msgstr "Sans dossier à lui"
+
+msgid "%1 B"
+msgstr "%1 o"
+
+msgid "%1 KiB"
+msgstr "%1 Kio"
+
+msgid "%1 MiB"
+msgstr "%1 Mio"
+
+msgid "%1 GiB"
+msgstr "%1 Gio"
+
+msgid "%1 TiB"
+msgstr "%1 Tio"
+
+msgid "just now"
+msgstr "à l’instant"
+
+msgid "%1 minutes ago"
+msgstr "il y a %1 minutes"
+
+msgid "an hour ago"
+msgstr "il y a une heure"
+
+msgid "%1 hours ago"
+msgstr "il y a %1 heures"
+
+msgid "%1 season"
+msgstr "%1 saison"
+
+msgid "%1 seasons"
+msgstr "%1 saisons"
+
+msgid "%1 episode"
+msgstr "%1 épisode"
+
+msgid "%1 episodes"
+msgstr "%1 épisodes"
+
+msgid "Sent %1 file to MediaFlo's queue."
+msgstr "%1 fichier envoyé dans la file de MediaFlo."
+
+msgid "Sent %1 files to MediaFlo's queue."
+msgstr "%1 fichiers envoyés dans la file de MediaFlo."
+
+msgid "MediaFlo couldn't take the files now. Try again once it's done with what it's doing."
+msgstr "MediaFlo ne peut pas prendre les fichiers maintenant. Réessayez quand il aura fini ce qu’il fait."
+
+msgid "The scan stopped."
+msgstr "L’analyse s’est arrêtée."
+
+msgid "BETA"
+msgstr "BÊTA"
+
+msgid "Stacks is new. It only reads your library and never changes it."
+msgstr "Stacks est nouveau. Il ne fait que lire votre bibliothèque, sans jamais la modifier."
+
+msgid "Your whole library, on the shelf."
+msgstr "Toute votre bibliothèque, sur l’étagère."
+
+msgid "Stop"
+msgstr "Arrêter"
+
+msgid "Scan again"
+msgstr "Analyser à nouveau"
+
+msgid "Scan library"
+msgstr "Analyser la bibliothèque"
+
+msgid "Stop scanning; the last scan stays as it was"
+msgstr "Arrêter l’analyse ; la dernière reste telle quelle"
+
+msgid "Look through your libraries again for what changed (F5)"
+msgstr "Parcourir à nouveau vos bibliothèques pour ce qui a changé (F5)"
+
+msgid "Back to the library"
+msgstr "Retour à la bibliothèque"
+
+msgid "Settings"
+msgstr "Paramètres"
+
+msgid "Shows every show and movie in your libraries with the artwork beside them, and what doesn't add up: episodes there twice, gaps in a season, and stray copies. It only reads your files and never changes them."
+msgstr "Montre chaque série et chaque film de vos bibliothèques avec les illustrations à côté, et ce qui ne colle pas : épisodes en double, manques dans une saison et exemplaires en trop. Il ne fait que lire vos fichiers, sans jamais les modifier."
+
+msgid "Window size"
+msgstr "Taille de la fenêtre"
+
+msgid "Scanning"
+msgstr "Analyse"
+
+msgid "Starting…"
+msgstr "Démarrage…"
+
+msgid "%1%"
+msgstr "%1 %"
+
+msgid "Scan progress"
+msgstr "Progression de l’analyse"
+
+msgid "Libraries"
+msgstr "Bibliothèques"
+
+msgid "Stacks reads the libraries %1 reports, with their folders as this computer sees them. Choose the media server in MediaFlo's Settings → Saving files."
+msgstr "Stacks lit les bibliothèques que %1 indique, avec leurs dossiers tels que cet ordinateur les voit. Choisissez le serveur multimédia dans Paramètres → Enregistrement de MediaFlo."
+
+msgid "Stacks reads the libraries of the media server chosen in MediaFlo's Settings → Saving files. With none chosen, it reads MediaFlo's save location and the folders below."
+msgstr "Stacks lit les bibliothèques du serveur multimédia choisi dans Paramètres → Enregistrement de MediaFlo. Sans serveur, il lit l’emplacement d’enregistrement de MediaFlo et les dossiers ci-dessous."
+
+msgid "Not found here: %1"
+msgstr "Introuvable ici : %1"
+
+msgid "The media server's libraries couldn't be read: %1"
+msgstr "Les bibliothèques du serveur multimédia n’ont pas pu être lues : %1"
+
+msgid "Read MediaFlo's save location too"
+msgstr "Lire aussi l’emplacement d’enregistrement de MediaFlo"
+
+msgid "Only when the media server's libraries don't already hold it."
+msgstr "Seulement si les bibliothèques du serveur multimédia ne le contiennent pas déjà."
+
+msgid "Other folders"
+msgstr "Autres dossiers"
+
+msgid "Stop reading %1"
+msgstr "Ne plus lire %1"
+
+msgid "Add folder…"
+msgstr "Ajouter un dossier…"
+
+msgid "Choose a library folder"
+msgstr "Choisir un dossier de bibliothèque"
+
+msgid "Stacks reads only names, folders, and artwork files, and keeps what it found, so it opens at once. A scan again reads only the folders that changed."
+msgstr "Stacks ne lit que les noms, les dossiers et les illustrations, et garde ce qu’il a trouvé pour s’ouvrir aussitôt. Une nouvelle analyse ne lit que les dossiers qui ont changé."
+
+msgid "Scan again when Stacks opens, once the last scan is a day old"
+msgstr "Analyser à nouveau à l’ouverture de Stacks, quand la dernière analyse date d’un jour"
+
+msgid "Flag movies and episodes kept in more than one quality"
+msgstr "Signaler les films et épisodes gardés en plusieurs qualités"
+
+msgid "Such as a 4K and a 1080p copy, told apart by labels like 2160p, 4K, 1080p, 720p, or SD in their names. Turn this off if you keep versions on purpose; true duplicates are still flagged."
+msgstr "Comme un exemplaire 4K et un 1080p, reconnus aux libellés 2160p, 4K, 1080p, 720p ou SD dans leur nom. Désactivez cette option si vous gardez des versions exprès ; les vrais doublons restent signalés."
+
+msgid "Use covers inside MP4 and MKV files when a movie has no poster beside it"
+msgstr "Utiliser les pochettes intégrées aux MP4 et MKV quand un film n’a pas d’affiche à côté"
+
+msgid "Read everything again"
+msgstr "Tout relire"
+
+msgid "Read every folder and artwork file again, not just those that changed"
+msgstr "Relire chaque dossier et chaque illustration, pas seulement ceux qui ont changé"
+
+msgid "Cache"
+msgstr "Cache"
+
+msgid "The library Stacks found and small copies of its artwork, kept in MediaFlo's app data. Your own files are never touched."
+msgstr "La bibliothèque trouvée par Stacks et de petites copies de ses illustrations, gardées dans les données de MediaFlo. Vos propres fichiers ne sont jamais touchés."
+
+msgid "Working out how much space it takes…"
+msgstr "Calcul de la place occupée…"
+
+msgid "Empty"
+msgstr "Vide"
+
+msgid "%1 · %2"
+msgstr "%1 · %2"
+
+msgid "%1 file"
+msgstr "%1 fichier"
+
+msgid "%1 files"
+msgstr "%1 fichiers"
+
+msgid "Clear cache…"
+msgstr "Vider le cache…"
+
+msgid "Last scanned %1."
+msgstr "Dernière analyse : %1."
+
+msgid "Clear the cache? Stacks forgets the library and its artwork copies, and the next scan reads everything again."
+msgstr "Vider le cache ? Stacks oublie la bibliothèque et les copies de ses illustrations, et la prochaine analyse relit tout."
+
+msgid "Cancel"
+msgstr "Annuler"
+
+msgid "Clear cache"
+msgstr "Vider le cache"
+
+msgid "Open as an app"
+msgstr "Ouvrir comme une application"
+
+msgid "Add Stacks to your app launcher to open it on its own, without the MediaFlo window. MediaFlo waits in the system tray meanwhile."
+msgstr "Ajoutez Stacks à votre lanceur d’applications pour l’ouvrir seul, sans la fenêtre de MediaFlo. MediaFlo attend pendant ce temps dans la zone de notification."
+
+msgid "Stacks in the app launcher"
+msgstr "Stacks dans le lanceur d’applications"
+
+msgid "Stacks needs a newer MediaFlo"
+msgstr "Stacks a besoin d’une version plus récente de MediaFlo"
+
+msgid "Update MediaFlo to 1.19.4 or later to read your library."
+msgstr "Mettez MediaFlo à jour en 1.19.4 ou ultérieure pour lire votre bibliothèque."
+
+msgid "Reading your library…"
+msgstr "Lecture de votre bibliothèque…"
+
+msgid "Nothing on the shelf yet"
+msgstr "Rien sur l’étagère pour l’instant"
+
+msgid "Posters appear once the first scan is done. Later scans read only what changed."
+msgstr "Les affiches apparaissent une fois la première analyse terminée. Les suivantes ne lisent que ce qui a changé."
+
+msgid "Stacks reads your media server's libraries, or MediaFlo's save location. Choose either in MediaFlo's Settings, or add a folder in Stacks' settings."
+msgstr "Stacks lit les bibliothèques de votre serveur multimédia, ou l’emplacement d’enregistrement de MediaFlo. Choisissez l’un ou l’autre dans les paramètres de MediaFlo, ou ajoutez un dossier dans ceux de Stacks."
+
+msgid "Movies"
+msgstr "Films"
+
+msgid "Shows"
+msgstr "Séries"
+
+msgid "Needs a look"
+msgstr "À vérifier"
+
+msgid "Library"
+msgstr "Bibliothèque"
+
+msgid "All libraries"
+msgstr "Toutes les bibliothèques"
+
+msgid "Collection"
+msgstr "Collection"
+
+msgid "All collections"
+msgstr "Toutes les collections"
+
+msgid "Not in a collection"
+msgstr "Hors collection"
+
+msgid "Search"
+msgstr "Rechercher"
+
+msgid "Titles or years…"
+msgstr "Titres ou années…"
+
+msgid "Search titles"
+msgstr "Rechercher des titres"
+
+msgid "Sort"
+msgstr "Trier"
+
+msgid "Title A–Z"
+msgstr "Titre A–Z"
+
+msgid "Recently added"
+msgstr "Ajoutés récemment"
+
+msgid "Newest first"
+msgstr "Plus récents d’abord"
+
+msgid "Largest first"
+msgstr "Plus gros d’abord"
+
+msgid "Clear"
+msgstr "Effacer"
+
+msgid "Show every library and collection again"
+msgstr "Montrer à nouveau toutes les bibliothèques et collections"
+
+msgid "No movies here"
+msgstr "Aucun film ici"
+
+msgid "No shows here"
+msgstr "Aucune série ici"
+
+msgid "Try another library or collection, or clear the search."
+msgstr "Essayez une autre bibliothèque ou collection, ou effacez la recherche."
+
+msgid "Send this file to MediaFlo's queue to fix"
+msgstr "Envoyer ce fichier dans la file de MediaFlo pour le corriger"
+
+msgid "Open its folder"
+msgstr "Ouvrir son dossier"
+
+msgid "Everything adds up"
+msgstr "Tout est cohérent"
+
+msgid "No episode twice, no gaps, no episode in another season's folder, and one copy of each movie."
+msgstr "Aucun épisode en double, aucun manque, aucun épisode dans le dossier d’une autre saison, et un seul exemplaire de chaque film."
+
+msgid "Back to Needs a look"
+msgstr "Retour à À vérifier"
+
+msgid "All movies"
+msgstr "Tous les films"
+
+msgid "All shows"
+msgstr "Toutes les séries"
+
+msgid "Show"
+msgstr "Série"
+
+msgid "Movie"
+msgstr "Film"
+
+msgid "Send to MediaFlo"
+msgstr "Envoyer à MediaFlo"
+
+msgid "Add its videos to MediaFlo's queue, to match, rename, or tag them again"
+msgstr "Ajouter ses vidéos à la file de MediaFlo, pour les associer, renommer ou baliser à nouveau"
+
+msgid "Send the files with problems"
+msgstr "Envoyer les fichiers à problème"
+
+msgid "Open folder"
+msgstr "Ouvrir le dossier"
+
+msgid "%1 thing to look at"
+msgstr "%1 point à vérifier"
+
+msgid "%1 things to look at"
+msgstr "%1 points à vérifier"
+
+msgid "Specials"
+msgstr "Épisodes spéciaux"
+
+msgid "Season %1"
+msgstr "Saison %1"
+
+msgid "%1 missing"
+msgstr "%1 manquant"
+
+msgid "Episode %1 isn't here"
+msgstr "L’épisode %1 n’est pas là"
+
+msgid "Here in %1"
+msgstr "Présent en %1"
+
+msgid "There's another copy of this episode."
+msgstr "Il y a un autre exemplaire de cet épisode."
+
+msgid "Files"
+msgstr "Fichiers"
+
+msgid "Extra"
+msgstr "Bonus"
+
+msgid "Another quality"
+msgstr "Autre qualité"
+
+msgid "Another copy"
+msgstr "Autre exemplaire"
+
+msgid "%1 to look at"
+msgstr "%1 à vérifier"
+
+msgid "All good"
+msgstr "Tout va bien"
+
+msgid "%1 show"
+msgstr "%1 série"
+
+msgid "%1 shows"
+msgstr "%1 séries"
+
+msgid "%1 movie"
+msgstr "%1 film"
+
+msgid "%1 movies"
+msgstr "%1 films"
+
+msgid "%1 library"
+msgstr "%1 bibliothèque"
+
+msgid "%1 libraries"
+msgstr "%1 bibliothèques"
+
+msgid "scanned %1"
+msgstr "analysée %1"
+
+msgid "Send all to MediaFlo"
+msgstr "Tout envoyer à MediaFlo"
+
+msgid "Add every file with a problem, in the libraries and collections shown, to MediaFlo's queue"
+msgstr "Ajouter à la file de MediaFlo chaque fichier à problème des bibliothèques et collections affichées"
+
+msgid "Shows every show and movie in your libraries, with their artwork and what doesn't add up"
+msgstr "Montre chaque série et chaque film de vos bibliothèques, avec leurs illustrations et ce qui ne colle pas"
+
+msgid "Reads names, folders, and artwork"
+msgstr "Lit les noms, les dossiers et les illustrations"
+
+msgid "your libraries"
+msgstr "vos bibliothèques"
+
+msgid "The media server's libraries and MediaFlo's save location"
+msgstr "Les bibliothèques du serveur multimédia et l’emplacement d’enregistrement de MediaFlo"
+
+msgid "files to fix"
+msgstr "fichiers à corriger"
+
+msgid "another quality"
+msgstr "une autre qualité"
+
+msgid "Its name has no season and episode, such as S01E02."
+msgstr "Son nom n’indique ni saison ni épisode, comme S01E02."
+
+msgid "Season {season} by its name, in the folder for season {held}."
+msgstr "Saison {season} d’après son nom, dans le dossier de la saison {held}."
+
+msgid "S{season:02d}E{episode:02d} is also here in {quality}."
+msgstr "S{season:02d}E{episode:02d} est aussi présent en {quality}."
+
+msgid "S{season:02d}E{episode:02d} is also {name}."
+msgstr "S{season:02d}E{episode:02d} est aussi {name}."
+
+msgid "Season {season} has no episodes {numbers}."
+msgstr "Il manque à la saison {season} les épisodes {numbers}."
+
+msgid "Season {season} has no episode {numbers}."
+msgstr "Il manque à la saison {season} l’épisode {numbers}."
+
+msgid "{title} is also here in {quality}."
+msgstr "{title} est aussi présent en {quality}."
+
+msgid "{folder} has {count} videos that aren't extras."
+msgstr "{folder} contient {count} vidéos qui ne sont pas des bonus."
+
+msgid "{named} by its name, {year} by its folder."
+msgstr "{named} d’après son nom, {year} d’après son dossier."
+
+msgid "It sits directly in the library, not in a folder named for the movie."
+msgstr "Il se trouve directement dans la bibliothèque, pas dans un dossier au nom du film."
+
+msgid "Finding your libraries…"
+msgstr "Recherche de vos bibliothèques…"
+
+msgid "Looking through {name}…"
+msgstr "Parcours de {name}…"
+
+msgid "Reading {name} · {number} of {total}"
+msgstr "Lecture de {name} · {number} sur {total}"
+
+msgid "Done"
+msgstr "Terminé"
+
+msgid "Scanning your library"
+msgstr "Analyse de votre bibliothèque"

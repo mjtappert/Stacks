@@ -1,0 +1,113 @@
+# Stacks
+
+**Your whole library, on the shelf.**
+
+Version **0.1.0** · **Beta**.
+
+![Stacks showing a library's movies as posters](docs/screenshots/movies-light.png)
+
+Stacks is a [MediaFlo](https://github.com/mjtappert/MediaFlo) plugin that shows every movie and show in your library
+as a shelf of posters, using the artwork already saved beside your files. It also lists what doesn't add up: episodes
+there twice, gaps in a season, files outside a folder of their own, and stray copies. Send any of them to MediaFlo's
+file queue to fix.
+
+Stacks only reads your library. It never moves, renames, or deletes a file.
+
+It needs **MediaFlo 1.19.4 or later**, which gives plugins the media server's libraries and file sizes in MediaFlo's
+units.
+
+## Install
+
+In MediaFlo, open **Settings → Plugins → Install a plugin** and enter `mjtappert/Stacks`, or install
+`Stacks-0.1.0.zip` from the latest [release](https://github.com/mjtappert/Stacks/releases).
+
+## Libraries
+
+Stacks reads the libraries your media server reports, Plex or Jellyfin, chosen in MediaFlo's **Settings → Saving
+files → Media server**. Their folders are mapped to the names this computer uses for them. With no media server
+chosen, Stacks reads MediaFlo's save location and the folders below it. **Add folder…** in Stacks' settings reads more folders as well.
+
+Above the posters, **Library** shows one of the server's libraries, and **Collection** shows one of MediaFlo's
+collections, such as Kids. Search finds titles or years, and **Sort** orders by title, recently added, newest first, or largest
+first. **Clear** shows every library and collection again.
+
+![Stacks filtered to the Kids collection](docs/screenshots/filters-light.png)
+
+## Movies and shows
+
+**Movies** comes first, then **Shows**. Click a poster to see its artwork, its files with their sizes, and, for a
+show, its seasons and episodes. **Send to MediaFlo** puts its videos in the file queue, to match, rename, or tag them
+again.
+
+![A show in Stacks, with its seasons and episodes](docs/screenshots/show-light.png)
+
+![A movie in Stacks, with its files](docs/screenshots/movie-light.png)
+
+## Needs a look
+
+**Needs a look** lists every problem Stacks found, in the libraries and collections shown:
+
+- **Episode there twice**: two files for the same episode.
+- **Missing episodes**: a gap in a season's numbering.
+- **In another season's folder**: an episode whose name gives a different season than its folder.
+- **No season and episode**: an episode file without S01E02 or the like in its name.
+- **More than one copy**: a movie folder with more than one video that isn't an extra.
+- **In more than one quality**: the same movie or episode kept in, say, 1080p and 4K. The file with the plainest
+  name is taken as the main one. Turn this off in settings if you keep more than one quality on purpose.
+- **Year differs from its folder**: a movie whose name and folder give different years.
+- **Not in a folder of its own**: a movie directly in the library folder.
+
+Each row can be sent to MediaFlo's queue or opened in its folder. **Send all to MediaFlo** adds every file listed.
+
+![Stacks' Needs a look tab](docs/screenshots/needs-a-look-light.png)
+
+## Scanning
+
+The first scan reads every folder; a progress bar shows how far it has got, and **Stop** keeps the last scan as it
+was. Stacks reads only names, folders, and artwork files, so it is quick, and it keeps what it found, so it opens at
+once next time. **Scan again** (F5) reads only the folders that changed. In settings, Stacks can scan again on its own
+when it opens and the last scan is a day old.
+
+![Stacks scanning a library](docs/screenshots/scanning-light.png)
+
+## Cache
+
+Stacks keeps the library it found and small copies of its artwork in MediaFlo's app data. Settings show how much
+space they take; **Clear cache…** removes them, and the next scan reads everything again. Your own files are never
+touched.
+
+![Stacks' settings](docs/screenshots/settings-light.png)
+
+## Open as an app
+
+Stacks opens Large the first time and remembers the size you leave it at. Turn on **Stacks in the app launcher** in
+its settings to open it on its own, without the MediaFlo window; MediaFlo waits in the system tray meanwhile.
+
+## AutomationFlo
+
+In MediaFlo's AutomationFlo, Stacks takes **your libraries** in and gives **files to fix** to MediaFlo's queue.
+
+## Languages
+
+Stacks shows in French when MediaFlo is set to French.
+
+## Screenshots
+
+Each screenshot is in [docs/screenshots](docs/screenshots) in light and dark.
+
+| Light | Dark |
+| --- | --- |
+| ![Shows](docs/screenshots/shows-light.png) | ![Shows](docs/screenshots/shows-dark.png) |
+| ![Movies](docs/screenshots/movies-light.png) | ![Movies](docs/screenshots/movies-dark.png) |
+| ![Needs a look](docs/screenshots/needs-a-look-light.png) | ![Needs a look](docs/screenshots/needs-a-look-dark.png) |
+| ![Empty](docs/screenshots/empty-light.png) | ![Empty](docs/screenshots/empty-dark.png) |
+
+## Development
+
+```sh
+MEDIAFLO=/path/to/MediaFlo QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests
+```
+
+## License
+
+[MIT](LICENSE)

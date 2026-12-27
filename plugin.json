@@ -1,0 +1,38 @@
+{
+  "api": 1,
+  "id": "stacks",
+  "name": "Stacks",
+  "icon": "video",
+  "logo": "logo.svg",
+  "symbol": "symbol.svg",
+  "version": "0.1.0",
+  "mediaflo": "1.19.4",
+  "entry": "Stacks.qml",
+  "worker": "stacks.py",
+  "updates": "mjtappert/Stacks",
+  "color": "#14a39a",
+  "badge": "LIB",
+  "tray": true,
+  "app": true,
+  "window": "large",
+  "stage": "beta",
+  "flow": {
+    "does": "Shows every show and movie in your libraries, with their artwork and what doesn't add up",
+    "how": "Reads names, folders, and artwork",
+    "inputs": [
+      {
+        "id": "libraries",
+        "kind": "server",
+        "label": "your libraries",
+        "note": "The media server's libraries and MediaFlo's save location"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "fix",
+        "kind": "queue",
+        "label": "files to fix"
+      }
+    ]
+  }
+}

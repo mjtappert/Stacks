@@ -1,0 +1,1618 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import MediaFlo.PluginControls 1.0
+
+// Stacks' window: every show and movie in the user's libraries as a wall of posters, each with its seasons,
+// episodes, files, and what doesn't add up. stacks.py reads the libraries and keeps them in the plugin's data folder,
+// so the window opens on the last scan at once. Nothing is changed; files can be sent to MediaFlo's queue to fix.
+Rectangle {
+    id: root
+    implicitWidth: 1040
+    implicitHeight: 720
+    color: theme.window
+    property int messageInset: footerBar.height
+
+    readonly property var host: typeof transcoder === "undefined" ? null : transcoder // qmllint disable unqualified
+    readonly property var job: host ? host.state : ({})
+    readonly property var saved: job.pluginSettings || ({})
+    readonly property bool supported: !!host && typeof host.runAction === "function" && job.canRunActions === true
+    readonly property var action: job.uploadAction || ({ name: "", running: false, ok: true, text: "", progress: -1 })
+    readonly property bool scanning: action.name === "scan" && action.running === true
+    readonly property bool wide: width >= 760
+
+    // The saved library, as stacks.py wrote it.
+    property var library: ({ titles: [], libraries: [], collections: [] })
+    readonly property bool hasLibrary: (library.titles || []).length > 0
+    property bool showSettings: false
+    // 0 movies, 1 shows, 2 needs a look.
+    property int page: 0
+    property string libraryFilter: saved.libraryFilter || ""
+    property string collectionFilter: saved.collectionFilter ?? "*"
+    property string search: ""
+    property string sortBy: saved.sortBy || "title"
+    // The title open in detail, by key, or "".
+    property string openKey: ""
+    property var cache: ({ bytes: -1, files: 0 })
+    property bool confirmClear: false
+    property bool wasScanning: false
+
+    readonly property var titles: library.titles || []
+    readonly property var libraries: library.libraries || []
+    readonly property var collections: {
+        const named = (library.collections || []).slice()
+        for (const title of titles)
+            if (title.collection && named.indexOf(title.collection) < 0)
+                named.push(title.collection)
+        return named
+    }
+    readonly property var filtered: {
+        const words = search.trim().toLowerCase()
+        return titles.filter(title => (!libraryFilter || title.library === libraryFilter)
+            && (collectionFilter === "*" || title.collection === collectionFilter)
+            && (!words || title.title.toLowerCase().indexOf(words) >= 0 || (title.year || "").indexOf(words) >= 0))
+    }
+    readonly property var shows: sorted(filtered.filter(title => title.kind === "show"))
+    readonly property var movies: sorted(filtered.filter(title => title.kind === "movie"))
+    readonly property var problems: {
+        const rows = []
+        for (const title of filtered)
+            for (const issue of issuesOf(title))
+                rows.push({ title: title, issue: issue })
+        return rows
+    }
+    readonly property var shown: page === 0 ? movies : shows
+    readonly property var openTitle: openKey ? titles.find(title => title.key === openKey) ?? null : null
+    readonly property string windowSize: job.windowSize ?? (job.fullScreen ? "fullScreen" : "standard")
+    readonly property var windowSizes: [
+        { label: qsTr("Small"), value: "small" },
+        { label: qsTr("Standard"), value: "standard" },
+        { label: qsTr("Large"), value: "large" },
+        { label: qsTr("Maximize"), value: "maximized" },
+        { label: qsTr("Full screen"), value: "fullScreen", shortcut: "F11" }
+    ]
+    readonly property var issueNames: ({
+        duplicate: qsTr("Episode there twice"), quality: qsTr("In more than one quality"), gap: qsTr("Missing episodes"), season: qsTr("In another season's folder"),
+        unnumbered: qsTr("No season and episode"), copies: qsTr("More than one copy"), year: qsTr("Year differs from its folder"),
+        loose: qsTr("Not in a folder of its own")
+    })
+
+    // Copies of a title in another quality, such as a 4K beside a 1080p, count as a problem unless that's turned off.
+    readonly property bool flagQualities: saved.flagQualities !== false
+    function issuesOf(title) {
+        const issues = title?.issues || []
+        return flagQualities ? issues : issues.filter(issue => issue.kind !== "quality")
+    }
+
+    function sorted(list) {
+        const copy = list.slice()
+        if (sortBy === "added")
+            copy.sort((a, b) => (b.added || 0) - (a.added || 0))
+        else if (sortBy === "year")
+            copy.sort((a, b) => (b.year || "").localeCompare(a.year || "") || a.sort.localeCompare(b.sort))
+        else if (sortBy === "size")
+            copy.sort((a, b) => (b.size || 0) - (a.size || 0))
+        else
+            copy.sort((a, b) => a.sort.localeCompare(b.sort) || (a.year || "").localeCompare(b.year || ""))
+        return copy
+    }
+
+    function save(changes) {
+        if (host && typeof host.savePluginSettings === "function")
+            host.savePluginSettings(Object.assign({}, job.pluginSettings || {}, changes))
+    }
+
+    function fileUrl(path) {
+        if (!path)
+            return ""
+        const encoded = path.split("/").map(part => /^[A-Za-z]:$/.test(part) ? part : encodeURIComponent(part)).join("/")
+        return "file://" + (path.startsWith("/") ? "" : "/") + encoded
+    }
+
+    // A size as MediaFlo shows sizes, in decimal (GB) or binary (GiB) units as its Settings say.
+    readonly property string sizeUnits: theme.sizeUnits ?? "binary"
+    function bytes(value) {
+        if (sizeUnits !== "" && typeof theme.sizeText === "function")
+            return theme.sizeText(value)
+        const units = [qsTr("%1 B"), qsTr("%1 KiB"), qsTr("%1 MiB"), qsTr("%1 GiB"), qsTr("%1 TiB")]
+        let number = Math.max(0, Number(value) || 0)
+        let unit = 0
+        while (number >= 1024 && unit < units.length - 1) {
+            number /= 1024
+            unit += 1
+        }
+        return units[unit].arg(unit < 2 ? Math.round(number) : number.toFixed(1))
+    }
+
+    // The singular for 1, and in French for 0 as well, as MediaFlo's language says.
+    function count(number, one, many) {
+        const singular = (theme.language ?? "en") === "fr" ? Math.abs(number) <= 1 : number === 1
+        return (singular ? one : many).arg(Number(number).toLocaleString(Qt.locale(), "f", 0))
+    }
+
+    function whenText(seconds) {
+        if (!seconds)
+            return ""
+        const ago = Date.now() / 1000 - seconds
+        if (ago < 90)
+            return qsTr("just now")
+        if (ago < 3600)
+            return qsTr("%1 minutes ago").arg(Math.round(ago / 60))
+        if (ago < 86400)
+            return ago < 5400 ? qsTr("an hour ago") : qsTr("%1 hours ago").arg(Math.round(ago / 3600))
+        return Qt.formatDateTime(new Date(seconds * 1000), Qt.locale().dateFormat(Locale.ShortFormat))
+    }
+
+    function libraryName(id) {
+        return libraries.find(entry => entry.id === id)?.name ?? ""
+    }
+
+    function subtitle(title) {
+        if (title.kind === "show") {
+            const seasons = (title.seasons || []).filter(season => season.number > 0).length
+            return [title.year, count(seasons, qsTr("%1 season"), qsTr("%1 seasons")),
+                    count(title.episodes || 0, qsTr("%1 episode"), qsTr("%1 episodes"))].filter(value => value).join(" · ")
+        }
+        return [title.year, bytes(title.size)].filter(value => value).join(" · ")
+    }
+
+    // Every video a title has, or just those with problems.
+    function titleFiles(title, problemsOnly) {
+        if (problemsOnly)
+            return issuesOf(title).map(issue => issue.path).filter(path => path !== title.folder || title.kind === "movie")
+        if (title.kind === "movie")
+            return (title.files || []).filter(file => !file.extra).map(file => file.path)
+        const paths = []
+        for (const season of title.seasons || [])
+            for (const episode of season.episodes || [])
+                paths.push(episode.path)
+        return paths
+    }
+
+    function sendToMediaFlo(paths) {
+        const unique = paths.filter((path, index) => path && paths.indexOf(path) === index)
+        if (!unique.length || !host || typeof host.addFiles !== "function")
+            return
+        const added = host.addFiles(unique)
+        if (typeof host.showMessage === "function")
+            host.showMessage(added ? count(unique.length, qsTr("Sent %1 file to MediaFlo's queue."), qsTr("Sent %1 files to MediaFlo's queue."))
+                                   : qsTr("MediaFlo couldn't take the files now. Try again once it's done with what it's doing."))
+    }
+
+    function openFolder(path) {
+        Qt.openUrlExternally(fileUrl(path))
+    }
+
+    function load() {
+        if (!supported)
+            return
+        const text = host.queryAction("library", {})
+        try {
+            const data = text ? JSON.parse(text) : {}
+            library = data.titles ? data : ({ titles: [], libraries: [], collections: [] })
+        } catch (error) {
+            library = ({ titles: [], libraries: [], collections: [] })
+        }
+        if (libraryFilter && !libraries.some(entry => entry.id === libraryFilter))
+            libraryFilter = ""
+        if (collectionFilter !== "*" && collectionFilter !== "" && collections.indexOf(collectionFilter) < 0)
+            collectionFilter = "*"
+    }
+
+    function loadCache() {
+        if (!supported)
+            return
+        try {
+            cache = JSON.parse(host.queryAction("cache", {}) || "{}")
+        } catch (error) {
+            cache = ({ bytes: -1, files: 0 })
+        }
+    }
+
+    function scan(full) {
+        if (!supported || scanning)
+            return
+        wasScanning = true
+        host.runAction("scan", { folders: saved.folders || [], useSaveLocation: saved.useSaveLocation !== false,
+                                 embedded: saved.embedded !== false, full: !!full })
+    }
+
+    function clearCache() {
+        host.queryAction("clearCache", {})
+        confirmClear = false
+        openKey = ""
+        load()
+        loadCache()
+    }
+
+    onScanningChanged: if (!scanning && wasScanning) {
+        wasScanning = false
+        load()
+        loadCache()
+        if (!action.ok && typeof host.showMessage === "function")
+            host.showMessage(action.text || qsTr("The scan stopped."))
+    }
+
+    Component.onCompleted: {
+        load()
+        loadCache()
+        // A scan more than a day old is read again, unless that's turned off.
+        // A library read in another language is read again, so its problems are in this one.
+        if (supported && (!hasLibrary || library.marker && library.marker !== qsTr("Missing episodes")
+                          || saved.autoScan !== false && Date.now() / 1000 - (library.scanned || 0) > 86400))
+            Qt.callLater(scan, false)
+    }
+
+    Shortcut {
+        sequence: "F11"
+        enabled: !!root.host
+        onActivated: root.host.toggleFullScreen()
+    }
+    Shortcut {
+        sequences: [StandardKey.Find]
+        onActivated: searchField.forceActiveFocus()
+    }
+    Shortcut {
+        sequence: "Escape"
+        enabled: root.openKey !== "" || root.showSettings
+        onActivated: root.openKey !== "" ? root.openKey = "" : root.showSettings = false
+    }
+    Shortcut {
+        sequence: "F5"
+        enabled: root.supported && !root.scanning
+        onActivated: root.scan(false)
+    }
+
+    // A poster: the artwork, or the title's first letter on a tint made from its name while there is none.
+    component Poster: Rectangle {
+        id: poster
+        property string source: ""
+        property string title: ""
+        property real fontSize: 34
+        radius: 8 * theme.corner
+        clip: true
+        readonly property real hue: {
+            let sum = 0
+            for (let index = 0; index < title.length; index += 1)
+                sum = (sum * 31 + title.charCodeAt(index)) % 360
+            return sum / 360
+        }
+        color: Qt.hsla(hue, theme.dark ? 0.25 : 0.3, theme.dark ? 0.24 : 0.82, 1)
+        Text {
+            anchors.centerIn: parent
+            visible: posterImage.status !== Image.Ready
+            text: poster.title.replace(/^(the|a|an)\s+/i, "").charAt(0).toUpperCase()
+            color: Qt.hsla(poster.hue, 0.35, theme.dark ? 0.7 : 0.38, 1)
+            font.pixelSize: poster.fontSize
+            font.weight: Font.DemiBold
+        }
+        Image {
+            id: posterImage
+            anchors.fill: parent
+            source: root.fileUrl(poster.source)
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: true
+            smooth: true
+            mipmap: true
+            visible: status === Image.Ready
+        }
+    }
+
+    // A small count on a status wash, such as the problems on a poster.
+    component CountBadge: Rectangle {
+        id: badge
+        property string text: ""
+        property string level: "warning"
+        readonly property color tone: level === "warning" ? theme.orange : level === "bad" ? theme.red : theme.accent
+        implicitWidth: badgeRow.implicitWidth + 12
+        implicitHeight: 20
+        radius: height / 2
+        color: Qt.rgba(tone.r * 0.85, tone.g * 0.85, tone.b * 0.85, 0.94)
+        RowLayout {
+            id: badgeRow
+            anchors.centerIn: parent
+            spacing: 4
+            Glyph {
+                Layout.preferredWidth: 11
+                Layout.preferredHeight: 11
+                iconName: "warning"
+                ink: "white"
+            }
+            Text {
+                text: badge.text
+                color: "white"
+                font.pixelSize: 11
+                font.weight: Font.Bold
+            }
+        }
+    }
+
+    // A grey capitals heading, like MediaFlo's table headings.
+    component GroupHeading: Text {
+        color: theme.muted
+        font.pixelSize: 11
+        font.weight: Font.DemiBold
+        font.letterSpacing: 1.1
+        font.capitalization: Font.AllUppercase
+        Accessible.role: Accessible.Heading
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        // Header: logo, name, tagline, then scanning, settings, about, and the window size.
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.margins: 16
+            Layout.bottomMargin: 10
+            spacing: 10
+            Image {
+                source: Qt.resolvedUrl("logo.svg")
+                sourceSize: Qt.size(36, 36)
+                Layout.preferredWidth: 36
+                Layout.preferredHeight: 36
+            }
+            ColumnLayout {
+                spacing: 1
+                RowLayout {
+                    spacing: 8
+                    Text {
+                        text: "Stacks"
+                        color: theme.text
+                        font.pixelSize: 20
+                        font.weight: Font.DemiBold
+                    }
+                    Rectangle {
+                        implicitWidth: betaText.implicitWidth + 12
+                        implicitHeight: 16
+                        radius: 4 * theme.corner
+                        color: Qt.rgba(theme.orange.r, theme.orange.g, theme.orange.b, 0.16)
+                        Text {
+                            id: betaText
+                            anchors.centerIn: parent
+                            text: qsTr("BETA")
+                            color: theme.orange
+                            font.pixelSize: 9
+                            font.weight: Font.Bold
+                            font.letterSpacing: 0.6
+                        }
+                        ToolTip.visible: betaMouse.containsMouse
+                        ToolTip.text: qsTr("Stacks is new. It only reads your library and never changes it.")
+                        MouseArea { id: betaMouse; anchors.fill: parent; hoverEnabled: true }
+                    }
+                }
+                Text {
+                    text: qsTr("Your whole library, on the shelf.")
+                    color: theme.muted
+                    font.pixelSize: 12
+                }
+            }
+            Item { Layout.fillWidth: true }
+            ActionButton {
+                objectName: "stacksScan"
+                visible: root.supported && !root.showSettings
+                text: root.scanning ? qsTr("Stop") : root.hasLibrary ? qsTr("Scan again") : qsTr("Scan library")
+                iconName: root.scanning ? "stop" : "refresh"
+                tip: root.scanning ? qsTr("Stop scanning; the last scan stays as it was")
+                    : qsTr("Look through your libraries again for what changed (F5)")
+                onClicked: root.scanning ? root.host.cancelAction() : root.scan(false)
+            }
+            ActionButton {
+                objectName: "stacksSettings"
+                iconName: "settings"
+                primary: root.showSettings
+                tip: root.showSettings ? qsTr("Back to the library") : qsTr("Settings")
+                Accessible.name: tip
+                onClicked: {
+                    root.showSettings = !root.showSettings
+                    if (root.showSettings)
+                        root.loadCache()
+                }
+            }
+            AboutButton {
+                objectName: "stacksAbout"
+                license: "MIT"
+                Text {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    color: theme.muted
+                    font.pixelSize: 12
+                    text: qsTr("Shows every show and movie in your libraries with the artwork beside them, and what doesn't add up: episodes there twice, gaps in a season, and stray copies. It only reads your files and never changes them.")
+                }
+            }
+            ActionButton {
+                id: sizeButton
+                objectName: "windowSizeButton"
+                implicitWidth: 30
+                implicitHeight: 30
+                padding: 0
+                leftPadding: 0
+                rightPadding: 0
+                iconName: root.job.fullScreen || root.job.maximized ? "collapse" : "expand"
+                Accessible.name: qsTr("Window size")
+                Accessible.role: Accessible.ButtonMenu
+                ToolTip.text: Accessible.name
+                ToolTip.visible: hovered && !windowMenu.visible
+                ToolTip.delay: 500
+                onClicked: windowMenu.visible ? windowMenu.close() : windowMenu.open()
+
+                Popup {
+                    id: windowMenu
+                    objectName: "windowSizeMenu"
+                    y: sizeButton.height + 4
+                    x: sizeButton.width - width
+                    width: 200
+                    padding: 6
+                    focus: true
+                    background: Rectangle {
+                        radius: 10 * theme.corner
+                        color: theme.panel
+                        border.color: theme.border
+                    }
+                    contentItem: Column {
+                        spacing: 2
+                        Repeater {
+                            model: root.windowSizes
+                            delegate: ItemDelegate {
+                                id: sizeChoice
+                                required property var modelData
+                                objectName: "windowSize_" + modelData.value
+                                readonly property bool current: root.windowSize === modelData.value
+                                width: windowMenu.availableWidth
+                                implicitHeight: 32
+                                leftPadding: 8
+                                rightPadding: 10
+                                Accessible.role: Accessible.MenuItem
+                                Accessible.name: modelData.label
+                                Accessible.checkable: true
+                                Accessible.checked: current
+                                onClicked: {
+                                    windowMenu.close()
+                                    root.host.setWindowSize(modelData.value)
+                                }
+                                contentItem: RowLayout {
+                                    spacing: 8
+                                    Item {
+                                        implicitWidth: 14
+                                        implicitHeight: 14
+                                        Glyph {
+                                            anchors.fill: parent
+                                            visible: sizeChoice.current
+                                            iconName: "check"
+                                        }
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: sizeChoice.modelData.label
+                                        color: theme.text
+                                        font.pixelSize: 13
+                                        font.weight: sizeChoice.current ? Font.DemiBold : Font.Normal
+                                    }
+                                    Hint {
+                                        Layout.fillWidth: false
+                                        visible: text !== ""
+                                        text: sizeChoice.modelData.shortcut ?? ""
+                                    }
+                                }
+                                background: Rectangle {
+                                    radius: 6 * theme.corner
+                                    color: sizeChoice.hovered || sizeChoice.visualFocus ? theme.raised : "transparent"
+                                }
+                            }
+                        }
+                    }
+                }
+                contentItem: Item {
+                    Glyph {
+                        anchors.centerIn: parent
+                        width: 14
+                        height: 14
+                        iconName: sizeButton.iconName
+                        ink: sizeButton.ink
+                    }
+                }
+            }
+        }
+
+        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: theme.border }
+
+        // While scanning: what it's reading, and how far along.
+        Rectangle {
+            objectName: "stacksProgress"
+            Layout.fillWidth: true
+            visible: root.scanning && !root.showSettings
+            implicitHeight: progressColumn.implicitHeight + 20
+            color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.07)
+            ColumnLayout {
+                id: progressColumn
+                anchors { fill: parent; leftMargin: 16; rightMargin: 16; topMargin: 10; bottomMargin: 10 }
+                spacing: 6
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    StatusPill {
+                        level: "info"
+                        label: qsTr("Scanning")
+                    }
+                    Text {
+                        objectName: "stacksProgressText"
+                        Layout.fillWidth: true
+                        text: root.action.text || qsTr("Starting…")
+                        color: theme.text
+                        font.pixelSize: 12
+                        elide: Text.ElideMiddle
+                    }
+                    Text {
+                        visible: root.action.progress >= 0
+                        text: qsTr("%1%").arg(Math.round(Math.max(0, root.action.progress) * 100))
+                        color: theme.muted
+                        font.pixelSize: 12
+                        font.features: { "tnum": 1 }
+                    }
+                }
+                MediaProgressBar {
+                    Layout.fillWidth: true
+                    from: 0
+                    to: 1
+                    value: Math.max(0, root.action.progress)
+                    indeterminate: root.action.progress <= 0
+                    Accessible.name: qsTr("Scan progress")
+                }
+            }
+        }
+
+        // Settings, in place of the library while open.
+        Flickable {
+            id: settingsView
+            objectName: "stacksSettingsView"
+            visible: root.showSettings
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            contentWidth: width
+            contentHeight: settingsColumn.implicitHeight + 32
+            ScrollBar.vertical: MediaScrollBar {}
+            FastWheel { flickable: settingsView }
+
+            ColumnLayout {
+                id: settingsColumn
+                x: 16
+                y: 16
+                width: Math.min(settingsView.width - 32, 820)
+                spacing: 12
+
+                ActionButton {
+                    text: qsTr("Back to the library")
+                    iconName: "undo"
+                    onClicked: root.showSettings = false
+                }
+
+                Card {
+                    objectName: "librariesCard"
+                    Layout.fillWidth: true
+                    title: qsTr("Libraries")
+                    description: root.library.server
+                        ? qsTr("Stacks reads the libraries %1 reports, with their folders as this computer sees them. Choose the media server in MediaFlo's Settings → Saving files.").arg(root.library.server)
+                        : qsTr("Stacks reads the libraries of the media server chosen in MediaFlo's Settings → Saving files. With none chosen, it reads MediaFlo's save location and the folders below.")
+                    Repeater {
+                        model: root.libraries
+                        delegate: RowLayout {
+                            id: libraryRow
+                            required property var modelData
+                            Layout.fillWidth: true
+                            spacing: 10
+                            Glyph {
+                                Layout.preferredWidth: 16
+                                Layout.preferredHeight: 16
+                                iconName: libraryRow.modelData.kind === "shows" ? "tv" : libraryRow.modelData.kind === "movies" ? "video" : "folder"
+                                ink: theme.muted
+                            }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 1
+                                Text {
+                                    text: libraryRow.modelData.name + "  ·  " + libraryRow.modelData.source
+                                    color: theme.text
+                                    font.pixelSize: 13
+                                    font.weight: Font.DemiBold
+                                }
+                                Hint {
+                                    Layout.fillWidth: true
+                                    text: libraryRow.modelData.paths.join(", ")
+                                        + ((libraryRow.modelData.missing || []).length
+                                           ? "  ·  " + qsTr("Not found here: %1").arg(libraryRow.modelData.missing.join(", ")) : "")
+                                    elide: Text.ElideMiddle
+                                    wrapMode: Text.NoWrap
+                                }
+                            }
+                        }
+                    }
+                    Hint {
+                        Layout.fillWidth: true
+                        visible: !!root.library.serverError
+                        color: theme.orange
+                        text: qsTr("The media server's libraries couldn't be read: %1").arg(root.library.serverError || "")
+                    }
+                    FormSwitch {
+                        objectName: "useSaveLocation"
+                        Layout.fillWidth: true
+                        text: qsTr("Read MediaFlo's save location too")
+                        checked: root.saved.useSaveLocation !== false
+                        onToggled: root.save({ useSaveLocation: checked })
+                    }
+                    Hint {
+                        Layout.fillWidth: true
+                        text: qsTr("Only when the media server's libraries don't already hold it.")
+                    }
+                    GroupHeading {
+                        Layout.topMargin: 6
+                        text: qsTr("Other folders")
+                    }
+                    Repeater {
+                        model: root.saved.folders || []
+                        delegate: RowLayout {
+                            id: folderRow
+                            required property var modelData
+                            required property int index
+                            Layout.fillWidth: true
+                            Text {
+                                Layout.fillWidth: true
+                                text: folderRow.modelData
+                                color: theme.text
+                                font.pixelSize: 13
+                                elide: Text.ElideMiddle
+                            }
+                            ActionButton {
+                                iconName: "remove"
+                                tip: qsTr("Stop reading %1").arg(folderRow.modelData)
+                                onClicked: {
+                                    const kept = (root.saved.folders || []).slice()
+                                    kept.splice(folderRow.index, 1)
+                                    root.save({ folders: kept })
+                                }
+                            }
+                        }
+                    }
+                    ActionButton {
+                        objectName: "addFolder"
+                        text: qsTr("Add folder…")
+                        iconName: "add"
+                        enabled: typeof root.host?.chooseFolder === "function"
+                        onClicked: {
+                            const folder = root.host.chooseFolder(qsTr("Choose a library folder"), "")
+                            if (folder && (root.saved.folders || []).indexOf(folder) < 0)
+                                root.save({ folders: (root.saved.folders || []).concat([folder]) })
+                        }
+                    }
+                }
+
+                Card {
+                    Layout.fillWidth: true
+                    title: qsTr("Scanning")
+                    description: qsTr("Stacks reads only names, folders, and artwork files, and keeps what it found, so it opens at once. A scan again reads only the folders that changed.")
+                    FormSwitch {
+                        objectName: "autoScan"
+                        Layout.fillWidth: true
+                        text: qsTr("Scan again when Stacks opens, once the last scan is a day old")
+                        checked: root.saved.autoScan !== false
+                        onToggled: root.save({ autoScan: checked })
+                    }
+                    FormSwitch {
+                        objectName: "flagQualities"
+                        Layout.fillWidth: true
+                        text: qsTr("Flag movies and episodes kept in more than one quality")
+                        checked: root.flagQualities
+                        onToggled: root.save({ flagQualities: checked })
+                    }
+                    Hint {
+                        Layout.fillWidth: true
+                        text: qsTr("Such as a 4K and a 1080p copy, told apart by labels like 2160p, 4K, 1080p, 720p, or SD in their names. Turn this off if you keep versions on purpose; true duplicates are still flagged.")
+                    }
+                    FormSwitch {
+                        objectName: "embeddedArt"
+                        Layout.fillWidth: true
+                        text: qsTr("Use covers inside MP4 and MKV files when a movie has no poster beside it")
+                        checked: root.saved.embedded !== false
+                        onToggled: root.save({ embedded: checked })
+                    }
+                    ActionButton {
+                        objectName: "fullScan"
+                        text: qsTr("Read everything again")
+                        iconName: "refresh"
+                        enabled: root.supported && !root.scanning
+                        tip: qsTr("Read every folder and artwork file again, not just those that changed")
+                        onClicked: {
+                            root.showSettings = false
+                            root.scan(true)
+                        }
+                    }
+                }
+
+                Card {
+                    objectName: "cacheCard"
+                    Layout.fillWidth: true
+                    title: qsTr("Cache")
+                    description: qsTr("The library Stacks found and small copies of its artwork, kept in MediaFlo's app data. Your own files are never touched.")
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+                        Glyph {
+                            Layout.preferredWidth: 16
+                            Layout.preferredHeight: 16
+                            iconName: "image"
+                            ink: theme.muted
+                        }
+                        Text {
+                            objectName: "cacheSize"
+                            Layout.fillWidth: true
+                            text: root.cache.bytes < 0 ? qsTr("Working out how much space it takes…")
+                                : root.cache.files === 0 ? qsTr("Empty")
+                                : qsTr("%1 · %2").arg(root.bytes(root.cache.bytes))
+                                    .arg(root.count(root.cache.files, qsTr("%1 file"), qsTr("%1 files")))
+                            color: theme.text
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                        }
+                        ActionButton {
+                            objectName: "clearCache"
+                            visible: !root.confirmClear
+                            text: qsTr("Clear cache…")
+                            iconName: "trash"
+                            enabled: root.cache.files > 0 && !root.scanning
+                            onClicked: root.confirmClear = true
+                        }
+                    }
+                    Hint {
+                        Layout.fillWidth: true
+                        visible: root.hasLibrary
+                        text: qsTr("Last scanned %1.").arg(root.whenText(root.library.scanned))
+                    }
+                    RowLayout {
+                        objectName: "clearCacheConfirm"
+                        Layout.fillWidth: true
+                        visible: root.confirmClear
+                        spacing: 8
+                        Hint {
+                            Layout.fillWidth: true
+                            text: qsTr("Clear the cache? Stacks forgets the library and its artwork copies, and the next scan reads everything again.")
+                        }
+                        ActionButton {
+                            text: qsTr("Cancel")
+                            onClicked: root.confirmClear = false
+                        }
+                        ActionButton {
+                            objectName: "clearCacheNow"
+                            text: qsTr("Clear cache")
+                            danger: true
+                            onClicked: root.clearCache()
+                        }
+                    }
+                }
+
+                Card {
+                    visible: !!root.job.app && root.job.app.supported === true
+                    Layout.fillWidth: true
+                    title: qsTr("Open as an app")
+                    description: qsTr("Add Stacks to your app launcher to open it on its own, without the MediaFlo window. MediaFlo waits in the system tray meanwhile.")
+                    FormSwitch {
+                        objectName: "stacksApp"
+                        Layout.fillWidth: true
+                        text: qsTr("Stacks in the app launcher")
+                        checked: !!root.job.app && root.job.app.added === true
+                        onToggled: {
+                            appProblem.text = root.host.setAppLauncher(checked)
+                            checked = Qt.binding(() => !!root.job.app && root.job.app.added === true)
+                        }
+                    }
+                    Hint {
+                        id: appProblem
+                        visible: text !== ""
+                        color: theme.orange
+                    }
+                }
+            }
+        }
+
+        // Older MediaFlo: no worker.
+        EmptyState {
+            visible: !root.showSettings && !root.supported
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            iconName: "warning"
+            title: qsTr("Stacks needs a newer MediaFlo")
+            hint: qsTr("Update MediaFlo to 1.19.4 or later to read your library.")
+        }
+
+        // Nothing scanned yet.
+        EmptyState {
+            objectName: "stacksEmpty"
+            visible: !root.showSettings && root.supported && !root.hasLibrary
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.margins: 16
+            iconName: "video"
+            busy: root.scanning
+            title: root.scanning ? qsTr("Reading your library…") : qsTr("Nothing on the shelf yet")
+            hint: root.scanning ? qsTr("Posters appear once the first scan is done. Later scans read only what changed.")
+                : qsTr("Stacks reads your media server's libraries, or MediaFlo's save location. Choose either in MediaFlo's Settings, or add a folder in Stacks' settings.")
+            ActionButton {
+                visible: !root.scanning
+                text: qsTr("Scan library")
+                iconName: "refresh"
+                primary: true
+                onClicked: root.scan(false)
+            }
+            ActionButton {
+                visible: !root.scanning
+                text: qsTr("Settings")
+                iconName: "settings"
+                onClicked: root.showSettings = true
+            }
+        }
+
+        // The library: tabs, filters, and the posters or the list of problems.
+        ColumnLayout {
+            visible: !root.showSettings && root.supported && root.hasLibrary && root.openKey === ""
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: 0
+
+            TabStrip {
+                objectName: "stacksTabs"
+                Layout.fillWidth: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+                Layout.topMargin: 8
+                model: [{ text: qsTr("Movies"), count: root.movies.length },
+                        { text: qsTr("Shows"), count: root.shows.length },
+                        { text: qsTr("Needs a look"), count: root.problems.length, level: root.problems.length ? "warning" : "good" }]
+                currentIndex: root.page
+                onActivated: index => root.page = index
+            }
+
+            // Filters: the library, the collection, a search, and the order, on a panel so the fields stand out.
+            Rectangle {
+                objectName: "stacksFilters"
+                Layout.fillWidth: true
+                Layout.margins: 16
+                Layout.topMargin: 12
+                Layout.bottomMargin: 12
+                implicitHeight: filterRow.implicitHeight + 24
+                radius: 12 * theme.corner
+                color: theme.panel
+                border.color: theme.border
+                RowLayout {
+                    id: filterRow
+                    anchors { fill: parent; margins: 12 }
+                    spacing: 12
+                    Labeled {
+                        Layout.fillWidth: false
+                        Layout.preferredWidth: 240
+                        label: qsTr("Library")
+                        FormSelect {
+                            objectName: "libraryFilter"
+                            Layout.fillWidth: true
+                            textRole: "label"
+                            valueRole: "value"
+                            model: [{ label: qsTr("All libraries"), value: "" }].concat(root.libraries.map(entry => ({
+                                label: entry.source && entry.source !== "Stacks" ? qsTr("%1 · %2").arg(entry.name).arg(entry.source) : entry.name,
+                                value: entry.id })))
+                            currentIndex: Math.max(0, model.findIndex(option => option.value === root.libraryFilter))
+                            Accessible.name: qsTr("Library")
+                            onActivated: {
+                                root.libraryFilter = currentValue
+                                root.save({ libraryFilter: currentValue })
+                            }
+                        }
+                    }
+                    Labeled {
+                        Layout.fillWidth: false
+                        Layout.preferredWidth: 210
+                        visible: root.collections.length > 0
+                        label: qsTr("Collection")
+                        FormSelect {
+                            objectName: "collectionFilter"
+                            Layout.fillWidth: true
+                            textRole: "label"
+                            valueRole: "value"
+                            model: [{ label: qsTr("All collections"), value: "*" }, { label: qsTr("Not in a collection"), value: "" }]
+                                .concat(root.collections.map(name => ({ label: name, value: name })))
+                            currentIndex: Math.max(0, model.findIndex(option => option.value === root.collectionFilter))
+                            Accessible.name: qsTr("Collection")
+                            onActivated: {
+                                root.collectionFilter = currentValue
+                                root.save({ collectionFilter: currentValue })
+                            }
+                        }
+                    }
+                    Labeled {
+                        Layout.fillWidth: true
+                        label: qsTr("Search")
+                        FormTextField {
+                            id: searchField
+                            objectName: "stacksSearch"
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 120
+                            placeholderText: qsTr("Titles or years…")
+                            text: root.search
+                            onTextChanged: root.search = text
+                            Accessible.name: qsTr("Search titles")
+                        }
+                    }
+                    Labeled {
+                        Layout.fillWidth: false
+                        Layout.preferredWidth: 180
+                        visible: root.page !== 2
+                        label: qsTr("Sort")
+                        FormSelect {
+                            objectName: "sortBy"
+                            Layout.fillWidth: true
+                            textRole: "label"
+                            valueRole: "value"
+                            model: [{ label: qsTr("Title A–Z"), value: "title" }, { label: qsTr("Recently added"), value: "added" },
+                                    { label: qsTr("Newest first"), value: "year" }, { label: qsTr("Largest first"), value: "size" }]
+                            currentIndex: Math.max(0, model.findIndex(option => option.value === root.sortBy))
+                            Accessible.name: qsTr("Sort")
+                            onActivated: {
+                                root.sortBy = currentValue
+                                root.save({ sortBy: currentValue })
+                            }
+                        }
+                    }
+                    ActionButton {
+                        objectName: "clearFilters"
+                        Layout.alignment: Qt.AlignBottom
+                        visible: root.libraryFilter !== "" || root.collectionFilter !== "*" || root.search !== ""
+                        text: qsTr("Clear")
+                        iconName: "clear"
+                        tip: qsTr("Show every library and collection again")
+                        onClicked: {
+                            root.libraryFilter = ""
+                            root.collectionFilter = "*"
+                            root.search = ""
+                            root.save({ libraryFilter: "", collectionFilter: "*" })
+                        }
+                    }
+                }
+            }
+
+            // The poster wall.
+            GridView {
+                id: wall
+                objectName: "posterWall"
+                visible: root.page !== 2
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.leftMargin: 16
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                readonly property int columns: Math.max(2, Math.floor((width - 4) / 172))
+                cellWidth: Math.floor((width - 4) / columns)
+                cellHeight: cellWidth * 1.5 + 58
+                model: root.shown
+                ScrollBar.vertical: MediaScrollBar {}
+                FastWheel { flickable: wall }
+                delegate: Item {
+                    id: tile
+                    required property var modelData
+                    required property int index
+                    width: wall.cellWidth
+                    height: wall.cellHeight
+                    Accessible.role: Accessible.Button
+                    Accessible.name: tile.modelData.title + (tile.modelData.year ? " (" + tile.modelData.year + ")" : "")
+                    Accessible.onPressAction: root.openKey = tile.modelData.key
+
+                    Poster {
+                        id: tilePoster
+                        x: 0
+                        y: 0
+                        width: tile.width - 14
+                        height: width * 1.5
+                        source: tile.modelData.poster
+                        title: tile.modelData.title
+                        border.width: tileMouse.containsMouse ? 2 : 0
+                        border.color: theme.accent
+                        scale: tileMouse.containsMouse ? 1.02 : 1
+                        Behavior on scale { NumberAnimation { duration: 120 } }
+                        CountBadge {
+                            anchors { top: parent.top; right: parent.right; margins: 6 }
+                            visible: root.issuesOf(tile.modelData).length > 0
+                            text: String(root.issuesOf(tile.modelData).length)
+                        }
+                        Rectangle {
+                            anchors { left: parent.left; bottom: parent.bottom; margins: 6 }
+                            visible: !!tile.modelData.collection
+                            implicitWidth: collectionText.implicitWidth + 10
+                            implicitHeight: 18
+                            radius: 9
+                            color: Qt.rgba(0, 0, 0, 0.55)
+                            Text {
+                                id: collectionText
+                                anchors.centerIn: parent
+                                text: tile.modelData.collection
+                                color: "white"
+                                font.pixelSize: 10
+                                font.weight: Font.DemiBold
+                            }
+                        }
+                    }
+                    Text {
+                        anchors { top: tilePoster.bottom; topMargin: 7; left: parent.left; right: parent.right; rightMargin: 14 }
+                        text: tile.modelData.title
+                        color: theme.text
+                        font.pixelSize: 13
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                    }
+                    Text {
+                        anchors { top: tilePoster.bottom; topMargin: 25; left: parent.left; right: parent.right; rightMargin: 14 }
+                        text: root.subtitle(tile.modelData)
+                        color: theme.muted
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
+                    }
+                    MouseArea {
+                        id: tileMouse
+                        anchors.fill: parent
+                        anchors.rightMargin: 14
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.openKey = tile.modelData.key
+                    }
+                }
+                EmptyState {
+                    anchors.fill: parent
+                    visible: wall.count === 0
+                    iconName: "search"
+                    title: root.page === 0 ? qsTr("No movies here") : qsTr("No shows here")
+                    hint: qsTr("Try another library or collection, or clear the search.")
+                }
+            }
+
+            // Needs a look: each problem, with its title's poster.
+            ListView {
+                id: problemList
+                objectName: "problemList"
+                visible: root.page === 2
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+                clip: true
+                spacing: 6
+                boundsBehavior: Flickable.StopAtBounds
+                model: root.problems
+                ScrollBar.vertical: MediaScrollBar {}
+                FastWheel { flickable: problemList }
+                delegate: Rectangle {
+                    id: problemRow
+                    required property var modelData
+                    width: problemList.width - 12
+                    implicitHeight: 72
+                    radius: 10 * theme.corner
+                    color: problemMouse.containsMouse ? theme.raised : theme.panel
+                    border.color: theme.border
+                    MouseArea {
+                        id: problemMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.openKey = problemRow.modelData.title.key
+                    }
+                    RowLayout {
+                        anchors { fill: parent; margins: 8; rightMargin: 12 }
+                        spacing: 12
+                        Poster {
+                            Layout.preferredWidth: 37
+                            Layout.preferredHeight: 56
+                            radius: 5 * theme.corner
+                            fontSize: 16
+                            source: problemRow.modelData.title.poster
+                            title: problemRow.modelData.title.title
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 3
+                            RowLayout {
+                                spacing: 8
+                                Text {
+                                    text: problemRow.modelData.title.title + (problemRow.modelData.title.year ? " (" + problemRow.modelData.title.year + ")" : "")
+                                    color: theme.text
+                                    font.pixelSize: 13
+                                    font.weight: Font.DemiBold
+                                }
+                                StatusPill {
+                                    level: ["gap", "unnumbered"].indexOf(problemRow.modelData.issue.kind) >= 0 ? "info" : "warning"
+                                    label: root.issueNames[problemRow.modelData.issue.kind] ?? problemRow.modelData.issue.kind
+                                }
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: problemRow.modelData.issue.details
+                                color: theme.muted
+                                font.pixelSize: 12
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: problemRow.modelData.issue.path
+                                color: theme.muted
+                                font.pixelSize: 11
+                                elide: Text.ElideMiddle
+                                opacity: 0.8
+                            }
+                        }
+                        ActionButton {
+                            visible: problemRow.modelData.issue.kind !== "gap"
+                            iconName: "export"
+                            tip: qsTr("Send this file to MediaFlo's queue to fix")
+                            onClicked: root.sendToMediaFlo([problemRow.modelData.issue.path])
+                        }
+                        ActionButton {
+                            iconName: "folder"
+                            tip: qsTr("Open its folder")
+                            onClicked: root.openFolder(problemRow.modelData.issue.kind === "gap" ? problemRow.modelData.issue.path
+                                : problemRow.modelData.issue.path.replace(/[\\/][^\\/]*$/, ""))
+                        }
+                    }
+                }
+                EmptyState {
+                    anchors.fill: parent
+                    visible: problemList.count === 0
+                    iconName: "check"
+                    title: qsTr("Everything adds up")
+                    hint: qsTr("No episode twice, no gaps, no episode in another season's folder, and one copy of each movie.")
+                }
+            }
+        }
+
+        // One show or movie: its artwork, what it is, and its seasons and episodes or files.
+        Flickable {
+            id: detail
+            objectName: "titleDetail"
+            visible: !root.showSettings && root.openTitle !== null
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            contentWidth: width
+            contentHeight: detailColumn.implicitHeight + 24
+            ScrollBar.vertical: MediaScrollBar {}
+            FastWheel { flickable: detail }
+            readonly property var title: root.openTitle ?? ({ seasons: [], files: [], issues: [] })
+            onTitleChanged: contentY = 0
+
+            // The backdrop behind the top, faded into the window.
+            Item {
+                id: banner
+                width: detail.width
+                height: Math.min(340, detail.width * 0.34)
+                Image {
+                    id: backdrop
+                    anchors.fill: parent
+                    source: root.fileUrl(detail.title.backdrop || "")
+                    fillMode: Image.PreserveAspectCrop
+                    asynchronous: true
+                    visible: status === Image.Ready
+                    opacity: theme.dark ? 0.55 : 0.7
+                }
+                Rectangle {
+                    anchors.fill: parent
+                    visible: backdrop.status !== Image.Ready
+                    color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.08)
+                }
+                Rectangle {
+                    anchors.fill: parent
+                    gradient: Gradient {
+                        GradientStop { position: 0.0; color: Qt.rgba(theme.window.r, theme.window.g, theme.window.b, 0.0) }
+                        GradientStop { position: 0.55; color: Qt.rgba(theme.window.r, theme.window.g, theme.window.b, 0.35) }
+                        GradientStop { position: 1.0; color: theme.window }
+                    }
+                }
+            }
+
+            ColumnLayout {
+                id: detailColumn
+                x: 24
+                y: 14
+                width: detail.width - 48
+                spacing: 16
+
+                ActionButton {
+                    objectName: "backToWall"
+                    text: root.page === 2 ? qsTr("Back to Needs a look") : root.page === 0 ? qsTr("All movies") : qsTr("All shows")
+                    iconName: "undo"
+                    onClicked: root.openKey = ""
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: Math.max(0, banner.height - 330)
+                    spacing: 22
+                    Poster {
+                        Layout.preferredWidth: 200
+                        Layout.preferredHeight: 300
+                        Layout.alignment: Qt.AlignBottom
+                        radius: 12 * theme.corner
+                        fontSize: 72
+                        source: detail.title.poster || ""
+                        title: detail.title.title || ""
+                        border.color: Qt.rgba(1, 1, 1, 0.18)
+                        border.width: 1
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.alignment: Qt.AlignBottom
+                        spacing: 8
+                        Image {
+                            Layout.maximumWidth: 320
+                            Layout.maximumHeight: 90
+                            Layout.preferredWidth: Math.min(320, implicitWidth)
+                            Layout.preferredHeight: Math.min(90, implicitHeight * Math.min(1, 320 / Math.max(1, implicitWidth)))
+                            visible: status === Image.Ready
+                            source: root.fileUrl(detail.title.logo || "")
+                            fillMode: Image.PreserveAspectFit
+                            asynchronous: true
+                        }
+                        Text {
+                            objectName: "detailTitle"
+                            Layout.fillWidth: true
+                            text: detail.title.title || ""
+                            color: theme.text
+                            font.pixelSize: 30
+                            font.weight: Font.DemiBold
+                            wrapMode: Text.WordWrap
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: [detail.title.year, detail.title.kind === "show" ? qsTr("Show") : qsTr("Movie"),
+                                   root.libraryName(detail.title.library), detail.title.collection,
+                                   detail.title.kind === "show" ? root.subtitle(detail.title).replace(/^\d{4} · /, "") : "",
+                                   root.bytes(detail.title.size)].filter(value => value).join("  ·  ")
+                            color: theme.muted
+                            font.pixelSize: 13
+                            wrapMode: Text.WordWrap
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: detail.title.folder || ""
+                            color: theme.muted
+                            font.pixelSize: 11
+                            elide: Text.ElideMiddle
+                            opacity: 0.85
+                        }
+                        RowLayout {
+                            Layout.topMargin: 4
+                            spacing: 8
+                            ActionButton {
+                                objectName: "sendTitle"
+                                text: qsTr("Send to MediaFlo")
+                                iconName: "export"
+                                primary: root.issuesOf(detail.title).length === 0
+                                tip: qsTr("Add its videos to MediaFlo's queue, to match, rename, or tag them again")
+                                onClicked: root.sendToMediaFlo(root.titleFiles(detail.title, false))
+                            }
+                            ActionButton {
+                                objectName: "sendProblems"
+                                visible: root.titleFiles(detail.title, true).length > 0
+                                text: qsTr("Send the files with problems")
+                                iconName: "warning"
+                                primary: true
+                                onClicked: root.sendToMediaFlo(root.titleFiles(detail.title, true))
+                            }
+                            ActionButton {
+                                text: qsTr("Open folder")
+                                iconName: "folder"
+                                onClicked: root.openFolder(detail.title.kind === "movie" && /\.[a-z0-9]{2,4}$/i.test(detail.title.folder || "")
+                                    ? detail.title.folder.replace(/[\\/][^\\/]*$/, "") : detail.title.folder)
+                            }
+                        }
+                    }
+                }
+
+                // What doesn't add up.
+                Rectangle {
+                    objectName: "detailProblems"
+                    Layout.fillWidth: true
+                    visible: root.issuesOf(detail.title).length > 0
+                    implicitHeight: issuesColumn.implicitHeight + 24
+                    radius: 12 * theme.corner
+                    color: Qt.rgba(theme.orange.r, theme.orange.g, theme.orange.b, 0.08)
+                    border.color: Qt.rgba(theme.orange.r, theme.orange.g, theme.orange.b, 0.35)
+                    ColumnLayout {
+                        id: issuesColumn
+                        anchors { fill: parent; margins: 12 }
+                        spacing: 6
+                        GroupHeading {
+                            text: root.count(root.issuesOf(detail.title).length, qsTr("%1 thing to look at"), qsTr("%1 things to look at"))
+                        }
+                        Repeater {
+                            model: root.issuesOf(detail.title)
+                            delegate: RowLayout {
+                                id: issueRow
+                                required property var modelData
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Glyph {
+                                    Layout.preferredWidth: 14
+                                    Layout.preferredHeight: 14
+                                    iconName: "warning"
+                                    ink: theme.orange
+                                }
+                                Text {
+                                    text: root.issueNames[issueRow.modelData.kind] ?? issueRow.modelData.kind
+                                    color: theme.text
+                                    font.pixelSize: 13
+                                    font.weight: Font.DemiBold
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: issueRow.modelData.details
+                                    color: theme.muted
+                                    font.pixelSize: 12
+                                    elide: Text.ElideRight
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // A show's seasons, each with its poster and its episodes as numbered chips.
+                Repeater {
+                    model: detail.title.kind === "show" ? detail.title.seasons || [] : []
+                    delegate: Rectangle {
+                        id: seasonCard
+                        required property var modelData
+                        objectName: "season_" + modelData.number
+                        Layout.fillWidth: true
+                        implicitHeight: Math.max(seasonPoster.height, seasonInfo.implicitHeight) + 28
+                        radius: 12 * theme.corner
+                        color: theme.panel
+                        border.color: theme.border
+                        readonly property var episodeChips: {
+                            const chips = []
+                            const have = {}
+                            for (const episode of seasonCard.modelData.episodes || [])
+                                have[episode.number] = episode
+                            const last = Math.max(0, ...(seasonCard.modelData.episodes || []).map(episode => episode.number))
+                            for (let number = 1; number <= last; number += 1)
+                                chips.push(have[number] ? Object.assign({ state: have[number].copies > 1 ? "twice" : "here" }, have[number])
+                                                        : { number: number, state: "missing" })
+                            return seasonCard.modelData.number === 0 ? (seasonCard.modelData.episodes || []).map(episode => Object.assign({ state: "here" }, episode)) : chips
+                        }
+                        RowLayout {
+                            anchors { fill: parent; margins: 14 }
+                            spacing: 16
+                            Poster {
+                                id: seasonPoster
+                                Layout.preferredWidth: 96
+                                Layout.preferredHeight: 144
+                                Layout.alignment: Qt.AlignTop
+                                fontSize: 30
+                                source: seasonCard.modelData.poster || detail.title.poster || ""
+                                title: detail.title.title || ""
+                            }
+                            ColumnLayout {
+                                id: seasonInfo
+                                Layout.fillWidth: true
+                                Layout.alignment: Qt.AlignTop
+                                spacing: 8
+                                RowLayout {
+                                    spacing: 10
+                                    Text {
+                                        text: seasonCard.modelData.number === 0 ? qsTr("Specials") : qsTr("Season %1").arg(seasonCard.modelData.number)
+                                        color: theme.text
+                                        font.pixelSize: 16
+                                        font.weight: Font.DemiBold
+                                    }
+                                    Text {
+                                        text: [root.count((seasonCard.modelData.episodes || []).length, qsTr("%1 episode"), qsTr("%1 episodes")),
+                                               (seasonCard.modelData.missing || []).length
+                                                   ? root.count(seasonCard.modelData.missing.length, qsTr("%1 missing"), qsTr("%1 missing")) : "",
+                                               root.bytes(seasonCard.modelData.size)].filter(value => value).join(" · ")
+                                        color: theme.muted
+                                        font.pixelSize: 12
+                                    }
+                                }
+                                Flow {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    Repeater {
+                                        model: seasonCard.episodeChips
+                                        delegate: Rectangle {
+                                            id: chip
+                                            required property var modelData
+                                            readonly property color tone: modelData.state === "missing" ? theme.muted
+                                                : modelData.state === "twice" ? theme.orange : theme.accent
+                                            width: 46
+                                            height: 30
+                                            radius: 7 * theme.corner
+                                            color: modelData.state === "missing" ? "transparent" : Qt.rgba(tone.r, tone.g, tone.b, 0.13)
+                                            border.color: Qt.rgba(tone.r, tone.g, tone.b, modelData.state === "missing" ? 0.45 : 0.4)
+                                            border.width: 1
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "E" + String(chip.modelData.number).padStart(2, "0")
+                                                color: chip.modelData.state === "missing" ? theme.muted : theme.text
+                                                font.pixelSize: 11
+                                                font.weight: Font.DemiBold
+                                                font.strikeout: chip.modelData.state === "missing"
+                                                font.features: { "tnum": 1 }
+                                            }
+                                            HoverHandler { id: chipHover }
+                                            ToolTip.visible: chipHover.hovered
+                                            ToolTip.delay: 300
+                                            ToolTip.text: chip.modelData.state === "missing" ? qsTr("Episode %1 isn't here").arg(chip.modelData.number)
+                                                : (chip.modelData.name || "") + "\n" + root.bytes(chip.modelData.size)
+                                                  + ((chip.modelData.qualities || []).length > 1 ? "\n" + qsTr("Here in %1").arg(chip.modelData.qualities.join(", ")) : "")
+                                                  + (chip.modelData.state === "twice" ? "\n" + qsTr("There's another copy of this episode.") : "")
+                                        }
+                                    }
+                                }
+                                // Episode stills, when there are any beside the videos.
+                                Flickable {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 110
+                                    visible: (seasonCard.modelData.episodes || []).some(episode => !!episode.thumb)
+                                    clip: true
+                                    contentWidth: stills.implicitWidth
+                                    flickableDirection: Flickable.HorizontalFlick
+                                    boundsBehavior: Flickable.StopAtBounds
+                                    Row {
+                                        id: stills
+                                        spacing: 8
+                                        Repeater {
+                                            model: (seasonCard.modelData.episodes || []).filter(episode => !!episode.thumb)
+                                            delegate: Rectangle {
+                                                id: still
+                                                required property var modelData
+                                                width: 176
+                                                height: 99
+                                                radius: 7 * theme.corner
+                                                clip: true
+                                                color: theme.raised
+                                                Image {
+                                                    anchors.fill: parent
+                                                    source: root.fileUrl(still.modelData.thumb)
+                                                    fillMode: Image.PreserveAspectCrop
+                                                    asynchronous: true
+                                                }
+                                                Rectangle {
+                                                    anchors { left: parent.left; bottom: parent.bottom; margins: 5 }
+                                                    implicitWidth: stillText.implicitWidth + 10
+                                                    implicitHeight: 18
+                                                    radius: 9
+                                                    color: Qt.rgba(0, 0, 0, 0.6)
+                                                    Text {
+                                                        id: stillText
+                                                        anchors.centerIn: parent
+                                                        text: "E" + String(still.modelData.number).padStart(2, "0")
+                                                        color: "white"
+                                                        font.pixelSize: 10
+                                                        font.weight: Font.DemiBold
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // A movie's files: its copies and extras.
+                Rectangle {
+                    objectName: "movieFiles"
+                    Layout.fillWidth: true
+                    visible: detail.title.kind === "movie"
+                    implicitHeight: filesColumn.implicitHeight + 28
+                    radius: 12 * theme.corner
+                    color: theme.panel
+                    border.color: theme.border
+                    ColumnLayout {
+                        id: filesColumn
+                        anchors { fill: parent; margins: 14 }
+                        spacing: 8
+                        GroupHeading { text: qsTr("Files") }
+                        Repeater {
+                            model: detail.title.kind === "movie" ? detail.title.files || [] : []
+                            delegate: RowLayout {
+                                id: fileRow
+                                required property var modelData
+                                required property int index
+                                Layout.fillWidth: true
+                                spacing: 10
+                                Glyph {
+                                    Layout.preferredWidth: 16
+                                    Layout.preferredHeight: 16
+                                    iconName: "video"
+                                    ink: fileRow.modelData.extra ? theme.muted : theme.text
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: fileRow.modelData.name
+                                    color: theme.text
+                                    font.pixelSize: 13
+                                    elide: Text.ElideMiddle
+                                }
+                                Rectangle {
+                                    visible: !!fileRow.modelData.quality
+                                    implicitWidth: qualityText.implicitWidth + 12
+                                    implicitHeight: 20
+                                    radius: 5 * theme.corner
+                                    color: theme.raised
+                                    border.color: theme.border
+                                    Text {
+                                        id: qualityText
+                                        anchors.centerIn: parent
+                                        text: fileRow.modelData.quality === "2160p" ? "4K" : (fileRow.modelData.quality || "")
+                                        color: theme.text
+                                        font.pixelSize: 10
+                                        font.weight: Font.Bold
+                                    }
+                                }
+                                StatusPill {
+                                    visible: fileRow.modelData.extra || fileRow.index > 0 && (!fileRow.modelData.otherQuality || root.flagQualities)
+                                    level: fileRow.modelData.extra ? "muted" : "warning"
+                                    label: fileRow.modelData.extra ? qsTr("Extra") : fileRow.modelData.otherQuality ? qsTr("Another quality") : qsTr("Another copy")
+                                }
+                                Text {
+                                    text: root.bytes(fileRow.modelData.size)
+                                    color: theme.muted
+                                    font.pixelSize: 12
+                                    font.features: { "tnum": 1 }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Footer: what the shelf holds and when it was read.
+        Rectangle {
+            id: footerBar
+            Layout.fillWidth: true
+            implicitHeight: footerRow.implicitHeight + 20
+            color: theme.panel
+            visible: !root.showSettings && root.supported && root.hasLibrary
+            Rectangle { anchors.top: parent.top; width: parent.width; height: 1; color: theme.border }
+            RowLayout {
+                id: footerRow
+                anchors { fill: parent; margins: 10; leftMargin: 16; rightMargin: 16 }
+                spacing: 10
+                StatusPill {
+                    objectName: "stacksStatus"
+                    level: root.scanning ? "info" : root.problems.length ? "warning" : "good"
+                    label: root.scanning ? qsTr("Scanning") : root.problems.length
+                        ? root.count(root.problems.length, qsTr("%1 to look at"), qsTr("%1 to look at")) : qsTr("All good")
+                }
+                Text {
+                    objectName: "stacksSummary"
+                    Layout.fillWidth: true
+                    text: [root.count(root.titles.filter(title => title.kind === "show").length, qsTr("%1 show"), qsTr("%1 shows")),
+                           root.count(root.titles.filter(title => title.kind === "movie").length, qsTr("%1 movie"), qsTr("%1 movies")),
+                           root.count(root.libraries.length, qsTr("%1 library"), qsTr("%1 libraries")),
+                           root.library.scanned ? qsTr("scanned %1").arg(root.whenText(root.library.scanned)) : ""]
+                        .filter(value => value).join("  ·  ")
+                    color: theme.muted
+                    font.pixelSize: 12
+                    elide: Text.ElideRight
+                }
+                ActionButton {
+                    objectName: "sendAllProblems"
+                    visible: root.page === 2 && root.problems.some(row => row.issue.kind !== "gap")
+                    text: qsTr("Send all to MediaFlo")
+                    iconName: "export"
+                    tip: qsTr("Add every file with a problem, in the libraries and collections shown, to MediaFlo's queue")
+                    onClicked: root.sendToMediaFlo(root.problems.filter(row => row.issue.kind !== "gap").map(row => row.issue.path))
+                }
+            }
+        }
+    }
+}
