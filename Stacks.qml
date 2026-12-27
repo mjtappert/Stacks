@@ -120,6 +120,8 @@ Rectangle {
     property var cache: ({ bytes: -1, files: 0 })
     property bool confirmClear: false
     property bool wasScanning: false
+    // Why the worker can't answer, such as a MediaFlo without SQLite, or "" while it can.
+    property string workerError: ""
     property string ranAction: ""
 
     readonly property var titles: library.titles || []
@@ -380,8 +382,12 @@ Rectangle {
         if (!supported)
             return
         const text = host.queryAction("library", {})
+        // Nothing at all, not even "{}", when the worker failed to answer.
+        workerError = text ? "" : qsTr("Stacks' worker didn't answer. MediaFlo's status bar may say why; updating MediaFlo and Stacks usually fixes it.")
         try {
             const data = text ? JSON.parse(text) : {}
+            if (data.error)
+                workerError = data.error
             library = data.titles ? data : ({ titles: [], libraries: [], collections: [] })
             changesSince = data.now || 0
         } catch (error) {
@@ -458,7 +464,8 @@ Rectangle {
         if (!supported)
             return
         try {
-            cache = JSON.parse(host.queryAction("cache", {}) || "{}")
+            const found = JSON.parse(host.queryAction("cache", {}) || "{}")
+            cache = typeof found.files === "number" ? found : ({ bytes: -1, files: 0, unknown: true })
         } catch (error) {
             cache = ({ bytes: -1, files: 0 })
         }
@@ -917,6 +924,39 @@ Rectangle {
             }
         }
 
+        // When the worker can't answer: what to do about it.
+        Rectangle {
+            objectName: "workerError"
+            Layout.fillWidth: true
+            Layout.leftMargin: 16
+            Layout.rightMargin: 16
+            Layout.topMargin: 12
+            visible: root.workerError !== ""
+            implicitHeight: workerErrorRow.implicitHeight + 24
+            radius: 12 * theme.corner
+            color: Qt.rgba(theme.bad.r, theme.bad.g, theme.bad.b, 0.08)
+            border.color: Qt.rgba(theme.bad.r, theme.bad.g, theme.bad.b, 0.4)
+            RowLayout {
+                id: workerErrorRow
+                anchors { fill: parent; margins: 12 }
+                spacing: 10
+                Glyph {
+                    Layout.preferredWidth: 16
+                    Layout.preferredHeight: 16
+                    Layout.alignment: Qt.AlignTop
+                    iconName: "warning"
+                    ink: theme.bad
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: root.workerError
+                    color: theme.text
+                    font.pixelSize: 13
+                    wrapMode: Text.WordWrap
+                }
+            }
+        }
+
         // The first time Stacks opens: whether to read metadata after the file scan.
         Rectangle {
             objectName: "metadataChoice"
@@ -1299,7 +1339,8 @@ Rectangle {
                         Text {
                             objectName: "cacheSize"
                             Layout.fillWidth: true
-                            text: root.cache.bytes < 0 ? qsTr("Working out how much space it takes…")
+                            text: root.cache.unknown ? qsTr("Can't tell how much space it takes")
+                                : root.cache.bytes < 0 ? qsTr("Working out how much space it takes…")
                                 : root.cache.files === 0 ? qsTr("Empty")
                                 : qsTr("%1 · %2").arg(root.bytes(root.cache.bytes))
                                     .arg(root.count(root.cache.files, qsTr("%1 file"), qsTr("%1 files")))

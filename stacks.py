@@ -22,13 +22,18 @@ import os
 import plistlib
 import re
 import shutil
-import sqlite3
 import subprocess
 import threading
 import time
 import xml.etree.ElementTree as ET
 from contextlib import closing
 from pathlib import Path
+
+try:
+    import sqlite3
+except ImportError:
+    # MediaFlo before 1.19.5 doesn't bring it on Windows and macOS; Stacks says so instead of failing to load.
+    sqlite3 = None
 
 VERSION = 1
 VIDEOS = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".ts", ".m2ts", ".wmv", ".webm", ".mpg", ".mpeg"}
@@ -1329,7 +1334,13 @@ def summary(data):
     return json.dumps({"shows": shows, "movies": movies, "problems": problems, "reused": data.get("reused", 0)})
 
 
+# Said when MediaFlo's Python has no SQLite, which keeps the library.
+NEEDS_SQLITE = "Stacks needs MediaFlo 1.19.5 or later, which brings the SQLite that keeps its library. Update MediaFlo, or install Stacks 0.1.2 again."
+
+
 def action(name, options, host):
+    if sqlite3 is None:
+        raise ValueError(tr(NEEDS_SQLITE))
     options = options or {}
     if name in ("backup", "restore"):
         _tr[0] = host.tr if hasattr(host, "tr") else (lambda text, count=None: text)
@@ -1367,6 +1378,9 @@ def cache_size(host):
 
 
 def query(name, options, host):
+    if sqlite3 is None:
+        _tr[0] = host.tr if hasattr(host, "tr") else _tr[0]
+        return json.dumps({"error": tr(NEEDS_SQLITE)}) if name in ("library", "cache", "backups") else ""
     options = options or {}
     if name == "library":
         return shelf(host)

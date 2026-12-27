@@ -2,8 +2,22 @@
 
 Stacks releases, newest first.
 
+## 0.2.1
+
+> **Update MediaFlo to 1.19.5 or later, then Stacks to 0.2.1.** From 0.2.0, Stacks keeps its library in an SQLite
+> database instead of JSON files. MediaFlo's Windows and macOS builds before 1.19.5 don't include SQLite, so Stacks
+> 0.2.0 couldn't start on them. MediaFlo refuses to install Stacks 0.2.1 on anything older, so update MediaFlo first.
+
+- **Needs MediaFlo 1.19.5.** Stacks 0.2.0 keeps its library in SQLite, which MediaFlo's Windows and macOS builds
+  before 1.19.5 don't include, so on them Stacks couldn't start: the cache read 0 KB · NaN files, the libraries
+  were gone, and scans did nothing. MediaFlo 1.19.5 brings it. Your library from 0.1.2 was left untouched, and moves
+  into the database the first time 0.2.1 opens on MediaFlo 1.19.5.
+- When Stacks' worker can't answer, the window says why and what to do, instead of showing nothing.
+
 ## 0.2.0
 
+- **The library moves to SQLite.** Stacks keeps its library in an SQLite database instead of JSON files, a row
+  for each title. It needs MediaFlo 1.19.5 or later, so use Stacks 0.2.1 with it.
 - **Video, audio, and subtitles.** On unless turned off, the pass after the file scan reads each video's codec,
   resolution, HDR, and bit depth, its audio tracks' formats, channels, and languages, its subtitle tracks, and
   subtitle files beside it or in a Subs folder. Posters show their resolution and HDR, a movie's files and a show's

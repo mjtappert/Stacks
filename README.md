@@ -2,7 +2,10 @@
 
 **Your whole library, on the shelf.**
 
-Version **0.2.0** · **Beta**.
+Version **0.2.1** · **Beta**.
+
+> Stacks 0.2.0 and later keep the library in SQLite and need **MediaFlo 1.19.5 or later**. Update MediaFlo first, then
+> Stacks.
 
 ![Stacks showing a library's movies as posters](docs/screenshots/movies-light.png)
 
@@ -13,13 +16,13 @@ file queue to fix.
 
 Stacks only reads your library. It never moves, renames, or deletes a file.
 
-It needs **MediaFlo 1.19.4 or later**, which gives plugins the media server's libraries and file sizes in MediaFlo's
-units.
+It needs **MediaFlo 1.19.5 or later**, which gives plugins the media server's libraries, file sizes in MediaFlo's
+units, and the SQLite that keeps Stacks' library.
 
 ## Install
 
 In MediaFlo, open **Settings → Plugins → Install a plugin** and enter `mjtappert/Stacks`, or install
-`Stacks-0.2.0.zip` from the latest [release](https://github.com/mjtappert/Stacks/releases).
+`Stacks-0.2.1.zip` from the latest [release](https://github.com/mjtappert/Stacks/releases).
 
 ## Libraries
 

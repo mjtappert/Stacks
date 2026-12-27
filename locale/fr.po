@@ -862,3 +862,12 @@ msgstr "Vidéo et audio, sur l’ensemble des épisodes"
 
 msgid "What each poster shows in its corners."
 msgstr "Ce que chaque affiche montre dans ses coins."
+
+msgid "Can't tell how much space it takes"
+msgstr "Impossible de savoir combien de place il prend"
+
+msgid "Stacks' worker didn't answer. MediaFlo's status bar may say why; updating MediaFlo and Stacks usually fixes it."
+msgstr "Le module de Stacks n’a pas répondu. La barre d’état de MediaFlo peut dire pourquoi ; mettre à jour MediaFlo et Stacks règle en général le problème."
+
+msgid "Stacks needs MediaFlo 1.19.5 or later, which brings the SQLite that keeps its library. Update MediaFlo, or install Stacks 0.1.2 again."
+msgstr "Stacks a besoin de MediaFlo 1.19.5 ou plus récent, qui apporte le SQLite où il garde sa bibliothèque. Mettez à jour MediaFlo, ou réinstallez Stacks 0.1.2."
