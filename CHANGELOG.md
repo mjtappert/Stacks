@@ -2,6 +2,21 @@
 
 Stacks releases, newest first.
 
+## 0.1.1
+
+- **No more freezing with large libraries.** Filtering by library or collection, searching, switching tabs, and
+  toggling settings no longer make MediaFlo stop responding. The poster wall and Needs a look get only what they
+  show, and a title's seasons and files are read when it opens: with 4,800 titles a filter takes 0.03–0.08 s
+  instead of up to 0.6 s, and the library loads in about 0.1–0.2 s instead of 0.7–1.4 s.
+- **Scans no longer hold up the window.** Artwork thumbnails are read straight at their size, so MediaFlo stays
+  responsive while Stacks scans, even with full-size posters and 4K backdrops on a NAS.
+- **Libraries on a NAS mounted elsewhere.** When this computer reaches the media server's folders in another place,
+  such as a Synology share mounted at /mnt/nas/video while Plex sees /volume1/video, choose that folder under
+  **The media server's folders on this computer** in Stacks' settings. Stacks finds each library's folders under it
+  by their names, so its titles show in their own library.
+- A library this computer can't open says so plainly, and is left out of the Library filter instead of showing
+  empty.
+
 ## 0.1.0
 
 - **First release.** Every movie and show in your library as a shelf of posters, from the artwork saved beside your

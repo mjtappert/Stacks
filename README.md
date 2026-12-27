@@ -2,7 +2,7 @@
 
 **Your whole library, on the shelf.**
 
-Version **0.1.0** · **Beta**.
+Version **0.1.1** · **Beta**.
 
 ![Stacks showing a library's movies as posters](docs/screenshots/movies-light.png)
 
@@ -19,13 +19,19 @@ units.
 ## Install
 
 In MediaFlo, open **Settings → Plugins → Install a plugin** and enter `mjtappert/Stacks`, or install
-`Stacks-0.1.0.zip` from the latest [release](https://github.com/mjtappert/Stacks/releases).
+`Stacks-0.1.1.zip` from the latest [release](https://github.com/mjtappert/Stacks/releases).
 
 ## Libraries
 
 Stacks reads the libraries your media server reports, Plex or Jellyfin, chosen in MediaFlo's **Settings → Saving
 files → Media server**. Their folders are mapped to the names this computer uses for them. With no media server
 chosen, Stacks reads MediaFlo's save location and the folders below it. **Add folder…** in Stacks' settings reads more folders as well.
+
+If this computer reaches the media server's folders in another place than the server does, such as a NAS share
+that Plex sees as `/volume1/video` mounted here at `/mnt/nas/video`, choose that folder under **The media server's
+folders on this computer** in Stacks' settings. Stacks finds each library's folders under it by their names, so
+`/volume1/video/movies/General` is read from `/mnt/nas/video/movies/General`. A library this computer can't open
+says so in settings, and isn't offered in the Library filter.
 
 Above the posters, **Library** shows one of the server's libraries, and **Collection** shows one of MediaFlo's
 collections, such as Kids. Search finds titles or years, and **Sort** orders by title, recently added, newest first, or largest

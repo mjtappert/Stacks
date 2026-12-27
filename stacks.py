@@ -5,8 +5,10 @@ Libraries are the ones the media server chosen in MediaFlo reports (Plex or Jell
 and any folders added in Stacks' settings. Only names, folders, and artwork files are read, and covers inside MP4 and
 MKV files when a title has none beside it; nothing is changed.
 
-    action("scan", {"folders", "useSaveLocation", "embedded", "full"}, host)   reads the libraries
-    query("library", {}, host)                                                 the saved library, as JSON
+    action("scan", {"folders", "useSaveLocation", "embedded", "full", "mediaFolder"}, host)   reads the libraries
+    query("library", {}, host)                                                 the saved library, as JSON, without
+                                                                               each title's seasons and files
+    query("title", {"key"}, host)                                              one title, with its seasons and files
     query("cache", {}, host) / query("clearCache", {}, host)                   how big the cache is / empty it
 """
 
@@ -230,16 +232,23 @@ class Art:
 
     def save(self, data, target, kind):
         try:
-            from PySide6.QtCore import Qt
-            from PySide6.QtGui import QImage
+            from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QSize
+            from PySide6.QtGui import QImageReader
         except ImportError:
             return ""
-        image = QImage.fromData(data)
+        # Read at the thumbnail's size: a JPEG is decoded straight to it, and QImageReader.read() lets go of Python
+        # while it works. QImage.fromData() and scaling a whole 4K backdrop hold on to it, which kept MediaFlo's
+        # window waiting on every image while a scan ran.
+        buffer = QBuffer()
+        buffer.setData(QByteArray(data))
+        buffer.open(QIODevice.OpenModeFlag.ReadOnly)
+        reader = QImageReader(buffer)
+        size, width = reader.size(), WIDTHS[kind]
+        if size.isValid() and size.width() > width:
+            reader.setScaledSize(QSize(width, max(1, round(size.height() * width / size.width()))))
+        image = reader.read()
         if image.isNull():
             return ""
-        width = WIDTHS[kind]
-        if image.width() > width:
-            image = image.scaledToWidth(width, Qt.TransformationMode.SmoothTransformation)
         temporary = target.with_suffix(".part" + target.suffix)
         if not image.save(str(temporary), "PNG" if kind == "logo" else "JPG", -1 if kind == "logo" else 86):
             return ""
@@ -446,6 +455,20 @@ def titles_in(root, kind, collections, depth=0, collection=""):
     return found
 
 
+def on_this_computer(path, base):
+    """The folder the media server calls `path`, under `base` on this computer: the deepest end of the path found
+    there, so /volume1/video/movies/Anime is base/movies/Anime when base is where the video share is mounted.
+    None when it isn't there."""
+    if not base or not Path(base).is_dir():
+        return None
+    parts = [part for part in str(path).replace("\\", "/").split("/") if part and not part.endswith(":")]
+    for start in range(len(parts)):
+        candidate = Path(base).joinpath(*parts[start:])
+        if candidate.is_dir():
+            return str(candidate)
+    return None
+
+
 def libraries(host, options):
     """[{"id", "name", "kind", "source", "paths"}] for each library to read, and the server's error, if any."""
     found, error, server_name = [], "", ""
@@ -453,12 +476,19 @@ def libraries(host, options):
         where = host.libraries()
         server = where.get("server") or {}
         error, server_name = server.get("error", ""), server.get("name", "")
+        base = options.get("mediaFolder") or ""
         for library in server.get("libraries") or []:
-            paths = [path for path in library.get("paths") or [] if Path(path).is_dir()]
             if library.get("kind") == "other" or not library.get("paths"):
                 continue
+            paths, missing = [], []
+            for path in library["paths"]:
+                local = path if Path(path).is_dir() else on_this_computer(path, base)
+                if local:
+                    paths.append(local)
+                else:
+                    missing.append(path)
             found.append({"name": library["name"], "kind": library["kind"], "source": server_name, "paths": paths,
-                          "missing": [path for path in library["paths"] if path not in paths]})
+                          "missing": missing})
         collections = where.get("collections") or []
         save = where.get("saveLocation") or ""
         covered = any(Path(save) == Path(path) or Path(path).is_relative_to(Path(save)) or Path(save).is_relative_to(Path(path))
@@ -487,21 +517,66 @@ def load(host):
         return {}
 
 
-def store(host, data):
-    path = cache_file(host)
+def shelf_file(host):
+    return Path(host.data_folder) / "shelf.json"
+
+
+def slim(title):
+    """A title as the poster wall and Needs a look show it: without its seasons, episodes, and files, which only its
+    own page needs. They make up most of a large library, and the window reads the whole shelf at once."""
+    entry = {key: value for key, value in title.items() if key not in ("seasons", "files", "signature", "backdrop", "logo")}
+    if title.get("kind") == "show":
+        entry["seasonCount"] = sum(1 for season in title.get("seasons") or [] if season.get("number", 0) > 0)
+    return entry
+
+
+def write(path, data):
+    """Save `data` (text, or what JSON can hold) in place of `path` at once. JSON is written in pieces, which lets
+    MediaFlo's window run between them; json.dumps() of a large library holds it for the whole time."""
     temporary = path.with_suffix(".part")
-    temporary.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    with open(temporary, "w", encoding="utf-8") as file:
+        if isinstance(data, str):
+            file.write(data)
+        else:
+            json.dump(data, file, ensure_ascii=False)
     os.replace(temporary, path)
+
+
+def store(host, data):
+    write(cache_file(host), data)
+    write(shelf_file(host), {**data, "titles": [slim(title) for title in data.get("titles", [])]})
+    _full.clear()
+
+
+# The whole library as last read, with the file's time and size, so opening titles one after another reads it once.
+_full = {}
+
+
+def full_library(host):
+    path = cache_file(host)
+    try:
+        stat = path.stat()
+    except OSError:
+        return {}
+    mark = (str(path), stat.st_mtime_ns, stat.st_size)
+    if _full.get("mark") != mark:
+        _full.clear()
+        _full.update(mark=mark, data=load(host), keys=None)
+    if _full["keys"] is None:
+        _full["keys"] = {title["key"]: title for title in _full["data"].get("titles", [])}
+    return _full
 
 
 def scan(host, options):
     """Read every library, reusing what is saved for titles whose folders haven't changed. Returns the library."""
-    previous = {} if options.get("full") else {title["key"]: title for title in load(host).get("titles", [])}
+    saved = load(host)
+    previous = {} if options.get("full") else {title["key"]: title for title in saved.get("titles", [])}
     _tr[0] = host.tr if hasattr(host, "tr") else (lambda text, count=None: text)
     # Problems are written in MediaFlo's language, so a scan in another one reads everything again.
     marker = tr("Missing episodes")
-    if load(host).get("marker", marker) != marker:
+    if saved.get("marker", marker) != marker:
         previous = {}
+    del saved
     host.report(tr("Finding your libraries…"), 0.0)
     found, error, server_name, collections = libraries(host, options)
     art = Art(host.data_folder, host, options.get("embedded", True))
@@ -581,18 +656,34 @@ def query(name, options, host):
     if name == "library":
         with _lock:
             try:
-                return cache_file(host).read_text(encoding="utf-8")
+                return shelf_file(host).read_text(encoding="utf-8")
             except OSError:
+                pass
+            # Saved by Stacks 0.1.0, before the shelf was kept beside the library.
+            data = load(host)
+            if not data:
                 return "{}"
+            text = json.dumps({**data, "titles": [slim(title) for title in data.get("titles", [])]}, ensure_ascii=False)
+            try:
+                write(shelf_file(host), text)
+            except OSError:
+                pass
+            return text
+    if name == "title":
+        with _lock:
+            title = full_library(host)["keys"].get(str((options or {}).get("key", ""))) if cache_file(host).exists() else None
+        return json.dumps(title, ensure_ascii=False) if title else ""
     if name == "cache":
         total, count = cache_size(host)
         return json.dumps({"bytes": total, "files": count})
     if name == "clearCache":
         with _lock:
             shutil.rmtree(Path(host.data_folder) / "art", ignore_errors=True)
-            try:
-                cache_file(host).unlink()
-            except OSError:
-                pass
+            for path in (cache_file(host), shelf_file(host)):
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+            _full.clear()
         return "{}"
     return ""

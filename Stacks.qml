@@ -64,7 +64,24 @@ Rectangle {
         return rows
     }
     readonly property var shown: page === 0 ? movies : shows
-    readonly property var openTitle: openKey ? titles.find(title => title.key === openKey) ?? null : null
+    // The open title with its seasons and files, which the shelf leaves out to stay quick with large libraries.
+    property var openTitle: null
+    onOpenKeyChanged: fetchOpenTitle()
+    function fetchOpenTitle() {
+        if (!openKey || !supported) {
+            openTitle = null
+            return
+        }
+        let found = null
+        try {
+            const text = host.queryAction("title", { key: openKey })
+            found = text ? JSON.parse(text) : null
+        } catch (error) {
+            found = null
+        }
+        // Stacks 0.1.0's tests and older saved libraries keep the whole title on the shelf.
+        openTitle = found ?? titles.find(title => title.key === openKey) ?? null
+    }
     readonly property string windowSize: job.windowSize ?? (job.fullScreen ? "fullScreen" : "standard")
     readonly property var windowSizes: [
         { label: qsTr("Small"), value: "small" },
@@ -151,7 +168,7 @@ Rectangle {
 
     function subtitle(title) {
         if (title.kind === "show") {
-            const seasons = (title.seasons || []).filter(season => season.number > 0).length
+            const seasons = title.seasonCount ?? (title.seasons || []).filter(season => season.number > 0).length
             return [title.year, count(seasons, qsTr("%1 season"), qsTr("%1 seasons")),
                     count(title.episodes || 0, qsTr("%1 episode"), qsTr("%1 episodes"))].filter(value => value).join(" · ")
         }
@@ -199,6 +216,8 @@ Rectangle {
             libraryFilter = ""
         if (collectionFilter !== "*" && collectionFilter !== "" && collections.indexOf(collectionFilter) < 0)
             collectionFilter = "*"
+        if (openKey)
+            fetchOpenTitle()
     }
 
     function loadCache() {
@@ -216,7 +235,7 @@ Rectangle {
             return
         wasScanning = true
         host.runAction("scan", { folders: saved.folders || [], useSaveLocation: saved.useSaveLocation !== false,
-                                 embedded: saved.embedded !== false, full: !!full })
+                                 embedded: saved.embedded !== false, full: !!full, mediaFolder: saved.mediaFolder || "" })
     }
 
     function clearCache() {
@@ -622,11 +641,18 @@ Rectangle {
                                 }
                                 Hint {
                                     Layout.fillWidth: true
+                                    visible: libraryRow.modelData.paths.length > 0
                                     text: libraryRow.modelData.paths.join(", ")
-                                        + ((libraryRow.modelData.missing || []).length
-                                           ? "  ·  " + qsTr("Not found here: %1").arg(libraryRow.modelData.missing.join(", ")) : "")
                                     elide: Text.ElideMiddle
                                     wrapMode: Text.NoWrap
+                                }
+                                Hint {
+                                    objectName: "libraryMissing"
+                                    Layout.fillWidth: true
+                                    visible: (libraryRow.modelData.missing || []).length > 0
+                                    color: theme.orange
+                                    text: qsTr("%1 keeps this library in %2, which this computer can't open. Mount it here, or choose where the media server's folders are below.")
+                                        .arg(libraryRow.modelData.source || qsTr("The media server")).arg((libraryRow.modelData.missing || []).join(", "))
                                 }
                             }
                         }
@@ -636,6 +662,51 @@ Rectangle {
                         visible: !!root.library.serverError
                         color: theme.orange
                         text: qsTr("The media server's libraries couldn't be read: %1").arg(root.library.serverError || "")
+                    }
+                    GroupHeading {
+                        Layout.topMargin: 6
+                        visible: !!root.library.server || !!root.saved.mediaFolder
+                        text: qsTr("The media server's folders on this computer")
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: !!root.library.server || !!root.saved.mediaFolder
+                        spacing: 8
+                        Text {
+                            objectName: "mediaFolder"
+                            Layout.fillWidth: true
+                            text: root.saved.mediaFolder || qsTr("Where the media server keeps them")
+                            color: root.saved.mediaFolder ? theme.text : theme.muted
+                            font.pixelSize: 13
+                            elide: Text.ElideMiddle
+                        }
+                        ActionButton {
+                            objectName: "chooseMediaFolder"
+                            text: qsTr("Choose…")
+                            iconName: "folder"
+                            enabled: typeof root.host?.chooseFolder === "function"
+                            onClicked: {
+                                const folder = root.host.chooseFolder(qsTr("Choose where the media server's folders are on this computer"), root.saved.mediaFolder || "")
+                                if (folder && folder !== root.saved.mediaFolder) {
+                                    root.save({ mediaFolder: folder })
+                                    Qt.callLater(root.scan, false)
+                                }
+                            }
+                        }
+                        ActionButton {
+                            iconName: "remove"
+                            visible: !!root.saved.mediaFolder
+                            tip: qsTr("Read the libraries where the media server says they are")
+                            onClicked: {
+                                root.save({ mediaFolder: "" })
+                                Qt.callLater(root.scan, false)
+                            }
+                        }
+                    }
+                    Hint {
+                        Layout.fillWidth: true
+                        visible: !!root.library.server || !!root.saved.mediaFolder
+                        text: qsTr("When this computer reaches the libraries in another place, such as a NAS share mounted at /mnt/nas/video, choose that folder. Stacks finds each library's folders under it by their names.")
                     }
                     FormSwitch {
                         objectName: "useSaveLocation"
@@ -898,7 +969,8 @@ Rectangle {
                             Layout.fillWidth: true
                             textRole: "label"
                             valueRole: "value"
-                            model: [{ label: qsTr("All libraries"), value: "" }].concat(root.libraries.map(entry => ({
+                            // Libraries this computer can't open have nothing to show, so they aren't offered.
+                            model: [{ label: qsTr("All libraries"), value: "" }].concat(root.libraries.filter(entry => (entry.paths || []).length > 0).map(entry => ({
                                 label: entry.source && entry.source !== "Stacks" ? qsTr("%1 · %2").arg(entry.name).arg(entry.source) : entry.name,
                                 value: entry.id })))
                             currentIndex: Math.max(0, model.findIndex(option => option.value === root.libraryFilter))
@@ -993,13 +1065,15 @@ Rectangle {
                 readonly property int columns: Math.max(2, Math.floor((width - 4) / 172))
                 cellWidth: Math.floor((width - 4) / columns)
                 cellHeight: cellWidth * 1.5 + 58
-                model: root.shown
+                // By count, with each tile reading its title from the list: a list of titles as the model is copied
+                // whole each time a filter changes, which takes seconds with a large library.
+                model: root.shown.length
                 ScrollBar.vertical: MediaScrollBar {}
                 FastWheel { flickable: wall }
                 delegate: Item {
                     id: tile
-                    required property var modelData
                     required property int index
+                    readonly property var modelData: root.shown[index] ?? ({ title: "", key: "" })
                     width: wall.cellWidth
                     height: wall.cellHeight
                     Accessible.role: Accessible.Button
@@ -1085,12 +1159,13 @@ Rectangle {
                 clip: true
                 spacing: 6
                 boundsBehavior: Flickable.StopAtBounds
-                model: root.problems
+                model: root.problems.length
                 ScrollBar.vertical: MediaScrollBar {}
                 FastWheel { flickable: problemList }
                 delegate: Rectangle {
                     id: problemRow
-                    required property var modelData
+                    required property int index
+                    readonly property var modelData: root.problems[index] ?? ({ title: ({}), issue: ({}) })
                     width: problemList.width - 12
                     implicitHeight: 72
                     radius: 10 * theme.corner
