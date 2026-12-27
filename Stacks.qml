@@ -351,14 +351,16 @@ Rectangle {
     readonly property var issueNames: ({
         duplicate: qsTr("Episode there twice"), quality: qsTr("In more than one quality"), gap: qsTr("Missing episodes"), season: qsTr("In another season's folder"),
         unnumbered: qsTr("No season and episode"), copies: qsTr("More than one copy"), year: qsTr("Year differs from its folder"),
-        loose: qsTr("Not in a folder of its own"), metadata: qsTr("Missing metadata")
+        loose: qsTr("Not in a folder of its own"), metadata: qsTr("Missing metadata"), parts: qsTr("Split into parts")
     })
 
     // Copies of a title in another quality, such as a 4K beside a 1080p, count as a problem unless that's turned off.
     readonly property bool flagQualities: saved.flagQualities !== false
+    // A title split into parts, such as Movie - pt1.mkv and Movie - pt2.mkv, is a problem unless that's turned off.
+    readonly property bool flagParts: saved.flagParts !== false
     function issuesOf(title) {
         const issues = (title?.issues || []).filter(issue => issue.kind !== "metadata" || metadataFor(title))
-        return flagQualities ? issues : issues.filter(issue => issue.kind !== "quality")
+        return issues.filter(issue => (flagQualities || issue.kind !== "quality") && (flagParts || issue.kind !== "parts"))
     }
 
     function sorted(list) {
@@ -1518,6 +1520,17 @@ Rectangle {
                         text: qsTr("Titles missing any of the fields MediaFlo fills in from TMDB are flagged, with how much is missing: for movies, title, release date, description, genres, content rating, viewer score, directors, producers, cast, and studios; episodes also have their series, season, episode, and network.")
                     }
                     FormSwitch {
+                        objectName: "flagParts"
+                        Layout.fillWidth: true
+                        text: qsTr("Flag movies and episodes split into parts")
+                        checked: root.flagParts
+                        onToggled: root.save({ flagParts: checked })
+                    }
+                    Hint {
+                        Layout.fillWidth: true
+                        text: qsTr("Files named for their part, such as Movie - pt1.mkv and Movie - pt2.mkv, or cd1, disc1, and part1. Either way they're one title, not copies.")
+                    }
+                    FormSwitch {
                         objectName: "embeddedArt"
                         Layout.fillWidth: true
                         text: qsTr("Use covers inside MP4 and MKV files when a movie has no poster beside it")
@@ -1826,13 +1839,21 @@ Rectangle {
                     id: filterColumn
                     anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12 }
                     spacing: 10
-                RowLayout {
+                // The filters in one line, or, in a narrow window, wrapped onto two; the lists shrink before they wrap.
+                GridLayout {
                     id: filterRow
                     Layout.fillWidth: true
-                    spacing: 12
+                    readonly property bool narrow: width < 780
+                    // Advanced and Clear drop their labels when the line is short of room.
+                    readonly property bool compact: width < 1100
+                    columns: narrow ? 3 : 4
+                    columnSpacing: 12
+                    rowSpacing: 10
                     Labeled {
-                        Layout.fillWidth: false
+                        Layout.fillWidth: true
                         Layout.preferredWidth: 240
+                        Layout.minimumWidth: 120
+                        Layout.maximumWidth: 260
                         label: qsTr("Library")
                         FormSelect {
                             objectName: "libraryFilter"
@@ -1852,8 +1873,10 @@ Rectangle {
                         }
                     }
                     Labeled {
-                        Layout.fillWidth: false
+                        Layout.fillWidth: true
                         Layout.preferredWidth: 210
+                        Layout.minimumWidth: 120
+                        Layout.maximumWidth: 230
                         visible: root.collections.length > 0
                         label: qsTr("Collection")
                         FormSelect {
@@ -1873,79 +1896,99 @@ Rectangle {
                     }
                     Labeled {
                         Layout.fillWidth: true
+                        Layout.preferredWidth: 260
+                        Layout.minimumWidth: 120
                         label: qsTr("Search")
                         FormTextField {
                             id: searchField
                             objectName: "stacksSearch"
                             Layout.fillWidth: true
-                            Layout.minimumWidth: 120
+                            Layout.minimumWidth: 100
                             placeholderText: qsTr("Titles or years…")
                             text: root.search
                             onTextChanged: root.search = text
                             Accessible.name: qsTr("Search titles")
                         }
                     }
-                    Labeled {
-                        Layout.fillWidth: false
-                        Layout.preferredWidth: 180
-                        visible: root.page !== 2
-                        label: qsTr("Sort")
-                        FormSelect {
-                            objectName: "sortBy"
+                    // The order and the buttons stay together, on the second line in a narrow window.
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.columnSpan: filterRow.narrow ? 3 : 1
+                        Layout.alignment: Qt.AlignBottom
+                        spacing: 12
+                        Labeled {
                             Layout.fillWidth: true
-                            textRole: "label"
-                            valueRole: "value"
-                            model: [{ label: qsTr("Title A–Z"), value: "title" }, { label: qsTr("Recently added"), value: "added" },
-                                    { label: qsTr("Newest first"), value: "year" }, { label: qsTr("Largest first"), value: "size" },
-                                    { label: qsTr("Highest resolution first"), value: "resolution" }]
-                            currentIndex: Math.max(0, model.findIndex(option => option.value === root.sortBy))
-                            Accessible.name: qsTr("Sort")
-                            onActivated: {
-                                root.sortBy = currentValue
-                                root.save({ sortBy: currentValue })
+                            Layout.preferredWidth: 180
+                            Layout.minimumWidth: 120
+                            Layout.maximumWidth: 200
+                            visible: root.page !== 2
+                            label: qsTr("Sort")
+                            FormSelect {
+                                objectName: "sortBy"
+                                Layout.fillWidth: true
+                                textRole: "label"
+                                valueRole: "value"
+                                model: [{ label: qsTr("Title A–Z"), value: "title" }, { label: qsTr("Recently added"), value: "added" },
+                                        { label: qsTr("Newest first"), value: "year" }, { label: qsTr("Largest first"), value: "size" },
+                                        { label: qsTr("Highest resolution first"), value: "resolution" }]
+                                currentIndex: Math.max(0, model.findIndex(option => option.value === root.sortBy))
+                                Accessible.name: qsTr("Sort")
+                                onActivated: {
+                                    root.sortBy = currentValue
+                                    root.save({ sortBy: currentValue })
+                                }
                             }
                         }
-                    }
-                    ActionButton {
-                        objectName: "advancedFilters"
-                        Layout.alignment: Qt.AlignBottom
-                        visible: root.hasLibrary
-                        text: root.detailsFilterCount && !root.advancedFilters ? qsTr("Advanced (%1)").arg(root.detailsFilterCount) : qsTr("Advanced")
-                        iconName: root.advancedFilters ? "up" : "down"
-                        primary: root.detailsFilterCount > 0 && !root.advancedFilters
-                        tip: root.advancedFilters ? qsTr("Hide the advanced filters and the export")
-                            : root.detailsOn && root.detailsChoices.any ? qsTr("Filter by resolution, video, HDR, audio, audio language, and subtitles, or export what's shown as a CSV file")
-                            : qsTr("Export what this tab shows as a CSV file")
-                        onClicked: {
-                            root.advancedFilters = !root.advancedFilters
-                            root.save({ advancedFilters: root.advancedFilters })
+                        ActionButton {
+                            objectName: "advancedFilters"
+                            Layout.alignment: Qt.AlignBottom
+                            visible: root.hasLibrary
+                            text: filterRow.compact ? (root.detailsFilterCount && !root.advancedFilters ? String(root.detailsFilterCount) : "")
+                                : root.detailsFilterCount && !root.advancedFilters ? qsTr("Advanced (%1)").arg(root.detailsFilterCount) : qsTr("Advanced")
+                            Accessible.name: qsTr("Advanced")
+                            iconName: root.advancedFilters ? "up" : "down"
+                            primary: root.detailsFilterCount > 0 && !root.advancedFilters
+                            tip: root.advancedFilters ? qsTr("Hide the advanced filters and the export")
+                                : root.detailsOn && root.detailsChoices.any ? qsTr("Filter by resolution, video, HDR, audio, audio language, and subtitles, or export what's shown as a CSV file")
+                                : qsTr("Export what this tab shows as a CSV file")
+                            onClicked: {
+                                root.advancedFilters = !root.advancedFilters
+                                root.save({ advancedFilters: root.advancedFilters })
+                            }
                         }
-                    }
-                    ActionButton {
-                        objectName: "clearFilters"
-                        Layout.alignment: Qt.AlignBottom
-                        visible: root.libraryFilter !== "" || root.collectionFilter !== "*" || root.search !== "" || root.detailsFiltered
-                        text: qsTr("Clear")
-                        iconName: "clear"
-                        tip: qsTr("Show every library and collection again")
-                        onClicked: {
-                            root.libraryFilter = ""
-                            root.collectionFilter = "*"
-                            root.search = ""
-                            root.resolutionFilter = root.videoCodecFilter = root.hdrFilter = ""
-                            root.audioFilter = root.audioLanguageFilter = root.subtitleFilter = ""
-                            root.save({ libraryFilter: "", collectionFilter: "*", resolutionFilter: "", videoCodecFilter: "", hdrFilter: "",
-                                        audioFilter: "", audioLanguageFilter: "", subtitleFilter: "" })
+                        ActionButton {
+                            objectName: "clearFilters"
+                            Layout.alignment: Qt.AlignBottom
+                            visible: root.libraryFilter !== "" || root.collectionFilter !== "*" || root.search !== "" || root.detailsFiltered
+                            text: filterRow.compact ? "" : qsTr("Clear")
+                            Accessible.name: qsTr("Clear")
+                            iconName: "clear"
+                            tip: qsTr("Show every library and collection again")
+                            onClicked: {
+                                root.libraryFilter = ""
+                                root.collectionFilter = "*"
+                                root.search = ""
+                                root.resolutionFilter = root.videoCodecFilter = root.hdrFilter = ""
+                                root.audioFilter = root.audioLanguageFilter = root.subtitleFilter = ""
+                                root.save({ libraryFilter: "", collectionFilter: "*", resolutionFilter: "", videoCodecFilter: "", hdrFilter: "",
+                                            audioFilter: "", audioLanguageFilter: "", subtitleFilter: "" })
+                            }
+                        }
+                        Item {
+                            visible: filterRow.narrow
+                            Layout.fillWidth: true
                         }
                     }
                 }
                 // The details filters: what the videos are, once their details are read.
-                RowLayout {
+                GridLayout {
                     id: detailsRow
                     objectName: "detailsFilters"
                     Layout.fillWidth: true
                     visible: root.detailsOn && root.detailsChoices.any && root.advancedFilters
-                    spacing: 12
+                    columns: width >= 900 ? 6 : width >= 480 ? 3 : 2
+                    columnSpacing: 12
+                    rowSpacing: 10
                     Repeater {
                         model: [
                             { name: "resolutionFilter", label: qsTr("Resolution"), choices: root.detailsChoices.resolutions.map(value => ({ label: root.qualityName(value), value: value })) },
@@ -2565,7 +2608,9 @@ Rectangle {
                             objectName: "metadataMissing"
                             Layout.fillWidth: true
                             visible: (metaCard.metadata?.missing ?? []).length > 0
-                            text: detail.title.kind === "show"
+                            text: detail.title.kind === "show" && (metaCard.metadata?.percent ?? 0) >= 100
+                                ? qsTr("None of its %1 episodes has any of MediaFlo's fields.").arg(metaCard.metadata?.episodes ?? 0)
+                                : detail.title.kind === "show"
                                 ? qsTr("%1 of %2 episodes are missing fields: %3").arg(metaCard.metadata?.lacking ?? 0).arg(metaCard.metadata?.episodes ?? 0)
                                     .arg((metaCard.metadata?.missing ?? []).map(field => qsTr("%1 (%2)").arg(root.fieldNames[field] ?? field)
                                         .arg(metaCard.metadata.counts[field])).join(", "))
@@ -2709,6 +2754,7 @@ Rectangle {
                                                   + (root.mediaLine(chip.modelData) ? "\n" + root.mediaLine(chip.modelData) : "")
                                                   + ((chip.modelData.qualities || []).length > 1 ? "\n" + qsTr("Here in %1").arg(chip.modelData.qualities.join(", ")) : "")
                                                   + (chip.modelData.state === "twice" ? "\n" + qsTr("There's another copy of this episode.") : "")
+                                                  + ((chip.modelData.parts || 0) > 1 ? "\n" + qsTr("In %1 parts").arg(chip.modelData.parts) : "")
                                         }
                                     }
                                 }
@@ -2799,14 +2845,50 @@ Rectangle {
                                     }
                                 }
                                 // Episode stills, when there are any beside the videos.
-                                Flickable {
+                                Item {
+                                    id: stillBox
                                     Layout.fillWidth: true
-                                    Layout.preferredHeight: 110
+                                    Layout.preferredHeight: 122
                                     visible: (seasonCard.modelData.episodes || []).some(episode => !!episode.thumb)
+                                    HoverHandler { id: stripHover }
+                                Flickable {
+                                    id: stillStrip
+                                    objectName: "stillStrip"
+                                    anchors.fill: parent
                                     clip: true
                                     contentWidth: stills.implicitWidth
                                     flickableDirection: Flickable.HorizontalFlick
                                     boundsBehavior: Flickable.StopAtBounds
+                                    readonly property real farthest: Math.max(0, contentWidth - width)
+                                    readonly property bool canBack: contentX > 1
+                                    readonly property bool canOn: contentX < farthest - 1
+                                    // Arrows and the wheel move it smoothly; dragging moves it at once.
+                                    Behavior on contentX {
+                                        enabled: !stillStrip.dragging && !stillStrip.flicking
+                                        NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+                                    }
+                                    function step(by) {
+                                        contentX = Math.max(0, Math.min(farthest, contentX + by))
+                                    }
+                                    // The wheel scrolls it sideways, a useful distance per notch, and leaves the page to scroll at its ends.
+                                    WheelHandler {
+                                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                                        onWheel: event => {
+                                            let delta = event.pixelDelta.x || event.pixelDelta.y
+                                            delta = delta !== 0 ? delta * 2 : (event.angleDelta.x || event.angleDelta.y) / 120 * 240
+                                            if ((delta > 0 && !stillStrip.canBack) || (delta < 0 && !stillStrip.canOn)) {
+                                                event.accepted = false
+                                                return
+                                            }
+                                            stillStrip.step(-delta)
+                                            event.accepted = true
+                                        }
+                                    }
+                                    ScrollBar.horizontal: ScrollBar {
+                                        objectName: "stillScrollBar"
+                                        policy: stillStrip.contentWidth > stillStrip.width ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
+                                        height: 6
+                                    }
                                     Row {
                                         id: stills
                                         spacing: 8
@@ -2842,6 +2924,40 @@ Rectangle {
                                                     }
                                                 }
                                             }
+                                        }
+                                    }
+                                }
+                                    // Floating arrows at each end, over the stills; they stay put as the stills move under them.
+                                    Repeater {
+                                        model: [-1, 1]
+                                        delegate: Rectangle {
+                                            id: arrow
+                                            required property int modelData
+                                            objectName: modelData < 0 ? "stillsBack" : "stillsOn"
+                                            z: 2
+                                            width: 32
+                                            height: 32
+                                            radius: 16
+                                            x: modelData < 0 ? 6 : stillStrip.width - width - 6
+                                            y: (99 - height) / 2
+                                            visible: stillStrip.contentWidth > stillStrip.width
+                                            opacity: (modelData < 0 ? stillStrip.canBack : stillStrip.canOn) && (stripHover.hovered || arrowHover.hovered) ? 1 : 0
+                                            enabled: opacity > 0
+                                            Behavior on opacity { NumberAnimation { duration: 140 } }
+                                            color: arrowHover.hovered ? Qt.rgba(0, 0, 0, 0.78) : Qt.rgba(0, 0, 0, 0.6)
+                                            border.color: Qt.rgba(1, 1, 1, 0.25)
+                                            Accessible.role: Accessible.Button
+                                            Accessible.name: modelData < 0 ? qsTr("Earlier episodes") : qsTr("Later episodes")
+                                            Text {
+                                                anchors.centerIn: parent
+                                                anchors.horizontalCenterOffset: arrow.modelData < 0 ? -1 : 1
+                                                text: arrow.modelData < 0 ? "\u2039" : "\u203A"
+                                                color: "white"
+                                                font.pixelSize: 22
+                                                font.weight: Font.DemiBold
+                                            }
+                                            HoverHandler { id: arrowHover; cursorShape: Qt.PointingHandCursor }
+                                            TapHandler { onTapped: stillStrip.step(arrow.modelData * stillStrip.width * 0.8) }
                                         }
                                     }
                                 }
@@ -2922,7 +3038,13 @@ Rectangle {
                                     HoverHandler { id: fileMetadataHover }
                                 }
                                 StatusPill {
-                                    visible: fileRow.modelData.extra || fileRow.index > 0 && (!fileRow.modelData.otherQuality || root.flagQualities)
+                                    objectName: "filePart"
+                                    visible: (fileRow.modelData.part || 0) > 0
+                                    level: root.flagParts && fileRow.modelData.part > 1 ? "warning" : "muted"
+                                    label: qsTr("Part %1").arg(fileRow.modelData.part || 0)
+                                }
+                                StatusPill {
+                                    visible: !(fileRow.modelData.part > 0) && (fileRow.modelData.extra || fileRow.index > 0 && (!fileRow.modelData.otherQuality || root.flagQualities))
                                     level: fileRow.modelData.extra ? "muted" : "warning"
                                     label: fileRow.modelData.extra ? qsTr("Extra") : fileRow.modelData.otherQuality ? qsTr("Another quality") : qsTr("Another copy")
                                 }

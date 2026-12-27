@@ -55,7 +55,7 @@ SHOW_POSTERS = ("poster", "folder", "cover", "show", "default")
 BACKDROPS = ("fanart", "backdrop", "background", "art")
 LOGOS = ("clearlogo", "logo")
 MOVIE_POSTERS = ("poster", "folder", "cover", "movie", "default")
-ISSUES = {"duplicate": "Episode there twice", "quality": "In more than one quality", "gap": "Missing episodes", "season": "In another season's folder",
+ISSUES = {"parts": "Split into parts", "duplicate": "Episode there twice", "quality": "In more than one quality", "gap": "Missing episodes", "season": "In another season's folder",
           "unnumbered": "No season and episode", "copies": "More than one copy", "year": "Year differs from its folder",
           "loose": "Not in a folder of its own"}
 # Thumbnail widths, in pixels.
@@ -166,6 +166,24 @@ def without_quality(name):
     for _, pattern in QUALITY:
         name = pattern.sub(" ", name)
     return re.sub(r"[^a-z0-9]+", " ", name.casefold()).strip()
+
+
+# One title split into files, as Plex names them: Movie - pt1.mkv, Movie.cd2.avi, Show - S01E01 - part2.mkv.
+PART = re.compile(r"(?i)(?:^|[ ._\-])(?:cd|dvd|disc|disk|part|pt)[ ._\-]?(\d{1,2})$")
+
+
+def part_of(stem):
+    """(the name without its part, the part's number) for a file that's one part of a title, or None."""
+    found = PART.search(stem)
+    if not found:
+        return None
+    return re.sub(r"[^a-z0-9]+", " ", stem[:found.start()].casefold()).strip(), int(found.group(1))
+
+
+def same_parts(kept, path):
+    """Whether `path` is another part of the title `kept` is a part of."""
+    mine, theirs = part_of(path.stem), part_of(kept.stem)
+    return bool(mine and theirs and mine[0] == theirs[0] and mine[1] != theirs[1])
 
 
 def other_quality(kept, path):
@@ -412,6 +430,12 @@ def read_show(folder, art):
         for episode in episodes:
             first = seen.setdefault((season, episode), path)
             if first != path:
+                if same_parts(first, path):
+                    issues.append({"kind": "parts", "path": str(path),
+                                   "details": tr("S{season:02d}E{episode:02d} is in parts; this is part {number}.").format(
+                                       season=season, episode=episode, number=part_of(path.stem)[1])})
+                    entry["episodes"][episode]["parts"] = entry["episodes"][episode].get("parts", 1) + 1
+                    continue
                 if other_quality(first, path):
                     issues.append({"kind": "quality", "path": str(path),
                                    "details": tr("S{season:02d}E{episode:02d} is also here in {quality}.").format(
@@ -460,7 +484,11 @@ def read_movie(folder, art, loose=None):
         extras += [path for path in listing(child)[1] if is_video(path)]
     # The copy named like its folder is the one kept; the others are listed.
     copies.sort(key=lambda path: (title_and_year(path.stem) != (title, year), len(path.stem), path.name))
+    parts = {}
     for path in copies[1:]:
+        if same_parts(copies[0], path):
+            parts[path] = part_of(path.stem)[1]
+            continue
         if other_quality(copies[0], path):
             issues.append({"kind": "quality", "path": str(path),
                            "details": tr("{title} is also here in {quality}.").format(title=title, quality=quality_words(quality(path.stem)))})
@@ -470,6 +498,11 @@ def read_movie(folder, art, loose=None):
         found = YEAR.search(path.stem) or LOOSE_YEAR.search(path.stem)
         if year and found and found.group(1) != year and loose is None:
             issues.append({"kind": "year", "path": str(path), "details": tr("{named} by its name, {year} by its folder.").format(named=found.group(1), year=year)})
+    if parts:
+        parts[copies[0]] = part_of(copies[0].stem)[1]
+        for path in sorted(parts, key=parts.get)[1:]:
+            issues.append({"kind": "parts", "path": str(path),
+                           "details": tr("{title} is in {count} parts; this is part {number}.").format(title=title, count=len(parts), number=parts[path])})
     if loose is not None:
         issues.append({"kind": "loose", "path": str(loose), "details": tr("It sits directly in the library, not in a folder named for the movie.")})
     stem = copies[0].stem if copies else ""
@@ -482,7 +515,8 @@ def read_movie(folder, art, loose=None):
             "poster": poster_thumb, "backdrop": art.thumb(backdrop, "backdrop") if backdrop else "",
             "logo": art.thumb(logo, "logo") if logo else "",
             "files": [{"path": str(path), "name": path.name, "size": size_of(path), "extra": path in extras, "quality": quality(path.stem),
-                       "otherQuality": index > 0 and path not in extras and other_quality(copies[0], path)}
+                       "otherQuality": index > 0 and path not in extras and path not in parts and other_quality(copies[0], path),
+                       "part": parts.get(path, 0)}
                       for index, path in enumerate(copies + extras)],
             "size": sum(size_of(path) for path in copies), "added": newest(copies), "issues": issues}
 

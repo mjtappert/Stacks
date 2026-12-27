@@ -2,6 +2,17 @@
 
 Stacks releases, newest first.
 
+## 0.2.3
+
+- **Filters fit the window.** In a standard or small window the filters no longer run off the right edge: the
+  lists shrink, Advanced and Clear become icons, and in a narrow window the filters wrap onto a second line.
+- **Episode stills scroll properly.** The mouse wheel moves them a useful distance, a scroll bar runs under them, and
+  arrows at each end page through them. At either end, the wheel scrolls the page again.
+- **Titles split into parts.** Files such as Movie - pt1.mkv and Movie - pt2.mkv, or cd1, disc1, and part1, are one
+  title in parts, not copies or an episode there twice. They're flagged as Split into parts unless **Flag movies and
+  episodes split into parts** is turned off in settings, and each file shows its part.
+- A show without any of MediaFlo's fields says so in one line instead of listing every field.
+
 ## 0.2.2
 
 - **Files as MediaFlo shows them.** A movie's page gives each copy a File card of tiles, as MediaFlo's File card

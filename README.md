@@ -2,7 +2,7 @@
 
 **Your whole library, on the shelf.**
 
-Version **0.2.2** · **Beta**.
+Version **0.2.3** · **Beta**.
 
 > Stacks 0.2.0 and later keep the library in SQLite and need **MediaFlo 1.19.5 or later**. Update MediaFlo first, then
 > Stacks.
@@ -22,7 +22,7 @@ units, and the SQLite that keeps Stacks' library.
 ## Install
 
 In MediaFlo, open **Settings → Plugins → Install a plugin** and enter `mjtappert/Stacks`, or install
-`Stacks-0.2.2.zip` from the latest [release](https://github.com/mjtappert/Stacks/releases).
+`Stacks-0.2.3.zip` from the latest [release](https://github.com/mjtappert/Stacks/releases).
 
 ## Libraries
 
@@ -63,6 +63,9 @@ again.
 - **More than one copy**: a movie folder with more than one video that isn't an extra.
 - **In more than one quality**: the same movie or episode kept in, say, 1080p and 4K. The file with the plainest
   name is taken as the main one. Turn this off in settings if you keep more than one quality on purpose.
+- **Split into parts**: a movie or episode in files named for their part, such as `Movie - pt1.mkv` and
+  `Movie - pt2.mkv`, or `cd1`, `disc1`, and `part1`. They're one title, not copies; turn this off in settings if you
+  keep titles in parts on purpose.
 - **Year differs from its folder**: a movie whose name and folder give different years.
 - **Not in a folder of its own**: a movie directly in the library folder.
 

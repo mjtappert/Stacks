@@ -429,6 +429,22 @@ class ScanTests(unittest.TestCase):
             self.assertIn("MediaFlo 1.19.5", json.loads(stacks.query("library", {}, self.host))["error"])
             self.assertEqual(stacks.query("title", {"key": "x"}, self.host), "")
 
+    def test_titles_split_into_parts_are_one_title_not_copies(self):
+        for name in ("Movies/Heat (1995)/Heat (1995) - pt1.mkv", "Movies/Heat (1995)/Heat (1995) - pt2.mkv",
+                     "TV/Harbor Lights (2019)/Season 01/Harbor Lights - S01E05 - part2.mkv"):
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_bytes(b"x")
+        (self.root / "TV/Harbor Lights (2019)/Season 01/Harbor Lights - S01E05.mkv").unlink(missing_ok=True)
+        (self.root / "TV/Harbor Lights (2019)/Season 01/Harbor Lights - S01E05 - part1.mkv").write_bytes(b"x")
+        stacks.action("scan", {}, self.host)
+        heat = self.title("Heat")
+        self.assertEqual([(file["name"], file["part"]) for file in heat["files"]],
+                         [("Heat (1995) - pt1.mkv", 1), ("Heat (1995) - pt2.mkv", 2)])
+        self.assertEqual([(issue["kind"], Path(issue["path"]).name) for issue in heat["issues"]], [("parts", "Heat (1995) - pt2.mkv")])
+        harbor = {(issue["kind"], Path(issue["path"]).name) for issue in self.title("Harbor Lights")["issues"]}
+        self.assertIn(("parts", "Harbor Lights - S01E05 - part2.mkv"), harbor)
+        self.assertNotIn("Harbor Lights - S01E05 - part2.mkv", {name for kind, name in harbor if kind == "duplicate"})
+
     def test_fast_start_is_told_from_where_the_index_is(self):
         def mp4(name, boxes):
             path = self.root / name
@@ -728,6 +744,13 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(self.evaluate("root.movies.map(title => title.title)"), ["Arrival"])
         self.item("advancedFilters").clicked.emit()
         self.pump(0.05)
+        # Short of room it's just its icon and how many are set; in a wide window it names itself.
+        self.dialog.show()
+        self.dialog.resize(900, 800)
+        self.pump(0.1)
+        self.assertEqual(self.item("advancedFilters").property("text"), "1")
+        self.dialog.resize(1400, 800)
+        self.pump(0.1)
         self.assertEqual(self.item("advancedFilters").property("text"), "Advanced (1)")
         self.assertFalse(self.item("detailsFilters").isVisible())
         self.item("advancedFilters").clicked.emit()
@@ -820,6 +843,44 @@ class WindowTests(unittest.TestCase):
         self.assertTrue(0 < len(shown) < everything)
         self.assertEqual({row["issue"]["kind"] for row in shown}, {kind})
         self.assertEqual(self.item("problemList").property("count"), len(shown))
+
+    def test_episode_stills_scroll_with_the_wheel_arrows_and_a_scroll_bar(self):
+        season = self.root / "TV/Stills (2020)/Season 01"
+        for number in range(1, 13):
+            (season / f"Stills - S01E{number:02d}.mkv").parent.mkdir(parents=True, exist_ok=True)
+            (season / f"Stills - S01E{number:02d}.mkv").write_bytes(b"x")
+            poster(season / f"Stills - S01E{number:02d}-thumb.jpg")
+        self.wait_for_scan()
+        self.dialog.resize(900, 900)
+        key = self.evaluate("root.titles.find(title => title.title === 'Stills').key")
+        self.evaluate(f"root.openKey = {key!r}")
+        self.pump(0.3)
+        strip = self.item("stillStrip")
+        self.assertGreater(strip.property("contentWidth"), strip.property("width"))
+        self.assertEqual(strip.property("contentX"), 0)
+        self.assertFalse(self.item("stillsBack").property("enabled"))
+        # An arrow moves it most of its width; the wheel's step is bigger than Qt Quick's few pixels.
+        self.evaluate("root.openKey !== ''")
+        step = QQmlExpression(QQmlEngine.contextForObject(strip), strip, "step(width * 0.8); width * 0.8").evaluate()
+        self.pump(0.4)
+        moved = strip.property("contentX")
+        self.assertGreater(moved, 300)
+        self.assertIsNotNone(self.item("stillScrollBar"))
+        QQmlExpression(QQmlEngine.contextForObject(strip), strip, "step(100000)").evaluate()
+        self.pump(0.4)
+        self.assertAlmostEqual(strip.property("contentX"), strip.property("farthest"), delta=1)
+        self.assertFalse(strip.property("canOn"))
+
+    def test_parts_can_be_left_unflagged(self):
+        for name in ("Movies/Heat (1995)/Heat (1995) - pt1.mkv", "Movies/Heat (1995)/Heat (1995) - pt2.mkv"):
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_bytes(b"x")
+        self.evaluate("root.scan(true)")
+        self.wait_for_scan()
+        self.assertIn("parts", [row["issue"]["kind"] for row in self.evaluate("root.problems")])
+        self.evaluate("root.save({ flagParts: false })")
+        self.pump(0.05)
+        self.assertNotIn("parts", [row["issue"]["kind"] for row in self.evaluate("root.problems")])
 
     def test_artwork_on_windows_is_found_by_address(self):
         self.assertEqual(self.evaluate("root.fileUrl('V:\\\\movies\\\\General\\\\Heat (1995)\\\\poster.jpg')"),

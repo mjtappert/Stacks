@@ -1015,3 +1015,33 @@ msgstr "Année"
 
 msgid "forced"
 msgstr "forcés"
+
+msgid "Earlier episodes"
+msgstr "Épisodes précédents"
+
+msgid "Later episodes"
+msgstr "Épisodes suivants"
+
+msgid "None of its %1 episodes has any of MediaFlo's fields."
+msgstr "Aucun de ses %1 épisodes n’a de champ de MediaFlo."
+
+msgid "Files named for their part, such as Movie - pt1.mkv and Movie - pt2.mkv, or cd1, disc1, and part1. Either way they're one title, not copies."
+msgstr "Des fichiers nommés d’après leur partie, comme Film - pt1.mkv et Film - pt2.mkv, ou cd1, disc1 et part1. Dans tous les cas c’est un seul titre, pas des copies."
+
+msgid "Flag movies and episodes split into parts"
+msgstr "Signaler les films et épisodes en plusieurs parties"
+
+msgid "In %1 parts"
+msgstr "En %1 parties"
+
+msgid "Part %1"
+msgstr "Partie %1"
+
+msgid "Split into parts"
+msgstr "En plusieurs parties"
+
+msgid "S{season:02d}E{episode:02d} is in parts; this is part {number}."
+msgstr "S{season:02d}E{episode:02d} est en plusieurs parties ; voici la partie {number}."
+
+msgid "{title} is in {count} parts; this is part {number}."
+msgstr "{title} est en {count} parties ; voici la partie {number}."
