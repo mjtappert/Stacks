@@ -2,6 +2,20 @@
 
 Stacks releases, newest first.
 
+## 0.2.2
+
+- **Files as MediaFlo shows them.** A movie's page gives each copy a File card of tiles, as MediaFlo's File card
+  and TME's output preview do: Video, with Fast start or Not fast start for MP4s, Audio, Language, Subtitles, Length,
+  and Bitrate. A show's video and audio across its episodes are tiles too.
+- **Episodes open in place.** Click an episode's chip for its card: its title, air date, and plot, its tiles, the
+  fields it's missing, and buttons to send it to MediaFlo or open its folder.
+- **Filters on one line.** Resolution, video, HDR, audio, language, and subtitles wait behind **Advanced**, which says
+  how many are set while it's closed.
+- **Export to CSV.** Under Advanced, **Export to CSV…** saves what the tab shows, with every filter: a row for each
+  title in Movies and Shows, or each problem in Needs a look. It opens in Excel with accents as they are.
+- **Needs a look by kind.** Chips above the list show one kind of problem at a time, with how many of each.
+- Posters lift under the pointer, with a soft shadow.
+
 ## 0.2.1
 
 > **Update MediaFlo to 1.19.5 or later, then Stacks to 0.2.1.** From 0.2.0, Stacks keeps its library in an SQLite

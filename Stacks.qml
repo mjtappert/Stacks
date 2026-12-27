@@ -117,6 +117,8 @@ Rectangle {
     property string sortBy: saved.sortBy || "title"
     // The title open in detail, by key, or "".
     property string openKey: ""
+    // The episode whose card is open on its show's page, by path, or "".
+    property string openEpisode: ""
     property var cache: ({ bytes: -1, files: 0 })
     property bool confirmClear: false
     property bool wasScanning: false
@@ -144,6 +146,10 @@ Rectangle {
     property string audioLanguageFilter: saved.audioLanguageFilter || ""
     // "", "none" for no subtitles, "sidecar" for subtitle files beside the video, or a language (ENG).
     property string subtitleFilter: saved.subtitleFilter || ""
+    // The details filters' row, behind Advanced so the filters take one line unless it's open.
+    property bool advancedFilters: saved.advancedFilters === true
+    readonly property int detailsFilterCount: [resolutionFilter, videoCodecFilter, hdrFilter, audioFilter, audioLanguageFilter, subtitleFilter]
+        .filter(value => value !== "").length
     readonly property bool detailsFiltered: detailsOn && (resolutionFilter + videoCodecFilter + hdrFilter + audioFilter
                                                           + audioLanguageFilter + subtitleFilter) !== ""
     // What the titles' videos have between them, for the details filters' choices.
@@ -201,6 +207,86 @@ Rectangle {
         }
         return parts.filter(value => value).join("  ·  ")
     }
+    function durationText(seconds) {
+        if (!seconds)
+            return ""
+        const hours = Math.floor(seconds / 3600), minutes = Math.round((seconds % 3600) / 60)
+        return hours ? qsTr("%1 h %2 min").arg(hours).arg(minutes) : qsTr("%1 min").arg(Math.max(1, minutes))
+    }
+    function bitrateText(bits) {
+        return bits ? qsTr("%1 Mb/s").arg((bits / 1000000).toFixed(bits >= 10000000 ? 0 : 1)) : ""
+    }
+    // A video's facts as tiles: what MediaFlo's File card shows, and its subtitles, length, and bitrate.
+    function fileFacts(video) {
+        if (!video)
+            return []
+        const media = video.media || {}
+        const picture = media.video || {}
+        const audio = media.audio || []
+        const main = audio.find(track => track.default) ?? audio[0]
+        const others = audio.filter(track => track !== main)
+        const languages = audio.map(track => track.language).filter((code, index, list) => code && list.indexOf(code) === index)
+        const embedded = media.subtitles || []
+        const beside = video.sidecars || []
+        const subtitleLanguages = embedded.concat(beside).map(track => track.language || qsTr("Unknown"))
+            .filter((code, index, list) => list.indexOf(code) === index)
+        const facts = []
+        if (video.media) {
+            facts.push({ key: "video", label: qsTr("Video"),
+                         value: [picture.resolution, picture.codec, picture.hdr, picture.bitDepth > 8 ? qsTr("%1-bit").arg(picture.bitDepth) : ""]
+                             .filter(value => value).join(" · "),
+                         tip: picture.width ? qsTr("%1 × %2").arg(picture.width).arg(picture.height) : "",
+                         badge: media.fastStart === true ? qsTr("Fast start") : media.fastStart === false ? qsTr("Not fast start") : "",
+                         badgeLevel: media.fastStart === true ? "ready" : "orange",
+                         badgeTip: media.fastStart === true
+                             ? qsTr("Fast start: its index comes before the video, so it plays while it downloads or streams.")
+                             : qsTr("Not fast start: its index is at the end, so it has to download completely before it plays. MediaFlo can fix it when it applies the file.") })
+            facts.push({ key: "audio", label: qsTr("Audio"),
+                         value: main ? [main.codec, main.channels].filter(value => value).join(" ") + (others.length ? " +" + others.length : "") : qsTr("No audio"),
+                         tip: audio.length > 1 ? audio.map(track => [track.codec, track.channels, track.language].filter(value => value).join(" ")).join("\n") : "" })
+            facts.push({ key: "language", label: qsTr("Language"),
+                         value: languages.length ? languages[0] + (languages.length > 1 ? " +" + (languages.length - 1) : "") : audio.length ? qsTr("Not tagged") : "",
+                         tip: languages.length > 1 ? languages.join(", ") : "" })
+        }
+        if (video.media || beside.length)
+            facts.push({ key: "subtitles", label: qsTr("Subtitles"),
+                         value: subtitleLanguages.length ? subtitleLanguages.join(", ") : qsTr("None"),
+                         badge: beside.length ? count(beside.length, qsTr("%1 file"), qsTr("%1 files")) : "",
+                         badgeLevel: "info",
+                         badgeTip: beside.map(entry => entry.name + (entry.forced ? " · " + qsTr("forced") : "") + (entry.sdh ? " · SDH" : "")).join("\n"),
+                         tip: embedded.length ? qsTr("Inside the file: %1").arg(embedded.map(track => [track.language || "?", track.format].join(" ")).join(", ")) : "" })
+        facts.push({ key: "size", label: qsTr("Size"), value: bytes(video.size) })
+        if (media.duration)
+            facts.push({ key: "length", label: qsTr("Length"), value: durationText(media.duration) })
+        if (media.bitrate)
+            facts.push({ key: "bitrate", label: qsTr("Bitrate"), value: bitrateText(media.bitrate) })
+        return facts
+    }
+    // Save what the tab shows, with every filter, as a CSV file in a folder chosen for it.
+    function exportCsv() {
+        if (!supported || typeof host.chooseFolder !== "function")
+            return
+        const folder = host.chooseFolder(qsTr("Choose where to save the CSV file"), saved.exportFolder || "")
+        if (!folder)
+            return
+        save({ exportFolder: folder })
+        const options = { folder: folder, tab: page === 0 ? "movies" : page === 1 ? "shows" : "problems" }
+        if (page === 2)
+            options.problems = problemsShown.map(row => ({ key: row.title.key, kind: row.issue.kind, name: issueNames[row.issue.kind] ?? row.issue.kind,
+                                                           details: row.issue.details || "", path: row.issue.path || "" }))
+        else
+            options.keys = shown.map(title => title.key)
+        let answer = {}
+        try {
+            answer = JSON.parse(host.queryAction("export", options) || "{}")
+        } catch (error) {
+            answer = {}
+        }
+        if (typeof host.showMessage === "function")
+            host.showMessage(answer.path ? count(answer.rows, qsTr("Saved %1 row in %2."), qsTr("Saved %1 rows in %2.")).replace("%2", answer.path)
+                                         : answer.error || qsTr("The CSV file couldn't be saved."))
+    }
+
     function saveFilter(name, value) {
         const changes = {}
         changes[name] = value
@@ -222,10 +308,23 @@ Rectangle {
                 rows.push({ title: title, issue: issue })
         return rows
     }
+    // Needs a look, showing one kind of problem, or all of them while it's "".
+    property string issueKind: ""
+    readonly property var problemKinds: {
+        const counts = {}
+        for (const row of problems)
+            counts[row.issue.kind] = (counts[row.issue.kind] || 0) + 1
+        return Object.keys(counts).sort((a, b) => counts[b] - counts[a]).map(kind => ({ kind: kind, count: counts[kind] }))
+    }
+    readonly property var problemsShown: issueKind === "" ? problems : problems.filter(row => row.issue.kind === issueKind)
+    onProblemKindsChanged: if (issueKind && !problemKinds.some(entry => entry.kind === issueKind)) issueKind = ""
     readonly property var shown: page === 0 ? movies : shows
     // The open title with its seasons and files, which the shelf leaves out to stay quick with large libraries.
     property var openTitle: null
-    onOpenKeyChanged: fetchOpenTitle()
+    onOpenKeyChanged: {
+        openEpisode = ""
+        fetchOpenTitle()
+    }
     function fetchOpenTitle() {
         if (!openKey || !supported) {
             openTitle = null
@@ -683,6 +782,122 @@ Rectangle {
             font.pixelSize: ring.percent >= 100 ? 8 : 9
             font.weight: Font.Bold
             font.features: { "tnum": 1 }
+        }
+    }
+
+    // One fact about a file, as MediaFlo's File card and TME's output preview show them: a muted label, the value in
+    // bold, and a badge such as Fast start beside the label.
+    component FactTile: Rectangle {
+        id: factTile
+        property string label: ""
+        property string value: ""
+        property string tip: ""
+        property string badge: ""
+        property string badgeLevel: "ready"
+        property string badgeTip: ""
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        Layout.preferredWidth: 1
+        Layout.minimumWidth: 0
+        implicitHeight: factColumn.implicitHeight + 16
+        radius: 8 * theme.corner
+        color: theme.sunken
+        Accessible.role: Accessible.StaticText
+        Accessible.name: label + ": " + value + (badge ? ", " + badge : "")
+        Accessible.description: tip
+        HoverHandler { id: factHover }
+        ToolTip.visible: factHover.hovered && factTile.tip !== "" && !badgeHover.hovered
+        ToolTip.delay: 400
+        ToolTip.text: factTile.tip
+        ColumnLayout {
+            id: factColumn
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 8 }
+            spacing: 4
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Text {
+                    Layout.fillWidth: true
+                    text: factTile.label
+                    color: theme.muted
+                    font.pixelSize: 12
+                    elide: Text.ElideRight
+                }
+                StatusPill {
+                    visible: factTile.badge !== ""
+                    Layout.preferredHeight: 18
+                    label: factTile.badge
+                    level: factTile.badgeLevel
+                    HoverHandler { id: badgeHover }
+                    ToolTip.visible: badgeHover.hovered && factTile.badgeTip !== ""
+                    ToolTip.text: factTile.badgeTip
+                }
+            }
+            Text {
+                Layout.fillWidth: true
+                text: factTile.value || "\u2014"
+                color: theme.text
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+                wrapMode: Text.Wrap
+            }
+        }
+    }
+
+    // A row of FactTiles, four across when there's room.
+    component FactGrid: GridLayout {
+        property var facts: []
+        Layout.fillWidth: true
+        columns: width >= 640 ? 4 : width >= 300 ? 2 : 1
+        columnSpacing: 8
+        rowSpacing: 8
+        uniformCellWidths: true
+        Repeater {
+            model: parent.facts
+            delegate: FactTile {
+                required property var modelData
+                objectName: "fact_" + (modelData.key || "")
+                label: modelData.label
+                value: modelData.value
+                tip: modelData.tip || ""
+                badge: modelData.badge || ""
+                badgeLevel: modelData.badgeLevel || "ready"
+                badgeTip: modelData.badgeTip || ""
+            }
+        }
+    }
+
+    // A card on a title's page: a heading, with anything beside it, over what it holds.
+    component Section: Rectangle {
+        id: section
+        property string heading: ""
+        default property alias content: sectionBody.data
+        property alias trailing: sectionTrailing.data
+        Layout.fillWidth: true
+        implicitHeight: sectionColumn.implicitHeight + 28
+        radius: 12 * theme.corner
+        color: theme.panel
+        border.color: theme.border
+        ColumnLayout {
+            id: sectionColumn
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 14 }
+            spacing: 10
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                visible: section.heading !== ""
+                GroupHeading { text: section.heading }
+                RowLayout {
+                    id: sectionTrailing
+                    Layout.fillWidth: true
+                    spacing: 8
+                }
+            }
+            ColumnLayout {
+                id: sectionBody
+                Layout.fillWidth: true
+                spacing: 10
+            }
         }
     }
 
@@ -1692,6 +1907,21 @@ Rectangle {
                         }
                     }
                     ActionButton {
+                        objectName: "advancedFilters"
+                        Layout.alignment: Qt.AlignBottom
+                        visible: root.hasLibrary
+                        text: root.detailsFilterCount && !root.advancedFilters ? qsTr("Advanced (%1)").arg(root.detailsFilterCount) : qsTr("Advanced")
+                        iconName: root.advancedFilters ? "up" : "down"
+                        primary: root.detailsFilterCount > 0 && !root.advancedFilters
+                        tip: root.advancedFilters ? qsTr("Hide the advanced filters and the export")
+                            : root.detailsOn && root.detailsChoices.any ? qsTr("Filter by resolution, video, HDR, audio, audio language, and subtitles, or export what's shown as a CSV file")
+                            : qsTr("Export what this tab shows as a CSV file")
+                        onClicked: {
+                            root.advancedFilters = !root.advancedFilters
+                            root.save({ advancedFilters: root.advancedFilters })
+                        }
+                    }
+                    ActionButton {
                         objectName: "clearFilters"
                         Layout.alignment: Qt.AlignBottom
                         visible: root.libraryFilter !== "" || root.collectionFilter !== "*" || root.search !== "" || root.detailsFiltered
@@ -1714,7 +1944,7 @@ Rectangle {
                     id: detailsRow
                     objectName: "detailsFilters"
                     Layout.fillWidth: true
-                    visible: root.detailsOn && root.detailsChoices.any
+                    visible: root.detailsOn && root.detailsChoices.any && root.advancedFilters
                     spacing: 12
                     Repeater {
                         model: [
@@ -1748,6 +1978,24 @@ Rectangle {
                         }
                     }
                 }
+                // Under Advanced: saving what's shown.
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: root.advancedFilters
+                    spacing: 8
+                    Hint {
+                        Layout.fillWidth: true
+                        text: qsTr("The export holds what this tab shows, with every filter above.")
+                    }
+                    ActionButton {
+                        objectName: "exportCsv"
+                        text: qsTr("Export to CSV…")
+                        iconName: "export"
+                        enabled: root.hasLibrary && (root.page === 2 ? root.problemsShown.length : root.shown.length) > 0
+                        tip: qsTr("Save the titles or problems this tab shows as a spreadsheet file")
+                        onClicked: root.exportCsv()
+                    }
+                }
                 }
             }
 
@@ -1779,18 +2027,29 @@ Rectangle {
                     Accessible.name: tile.modelData.title + (tile.modelData.year ? " (" + tile.modelData.year + ")" : "")
                     Accessible.onPressAction: root.openKey = tile.modelData.key
 
+                    // A soft shadow that deepens as the poster lifts under the pointer.
+                    Rectangle {
+                        x: tilePoster.x + 2
+                        y: tilePoster.y + (tileMouse.containsMouse ? 8 : 4)
+                        width: tilePoster.width - 4
+                        height: tilePoster.height - 2
+                        radius: tilePoster.radius
+                        color: "black"
+                        opacity: tileMouse.containsMouse ? (theme.dark ? 0.55 : 0.28) : (theme.dark ? 0.35 : 0.14)
+                        Behavior on opacity { NumberAnimation { duration: 140 } }
+                        Behavior on y { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+                    }
                     Poster {
                         id: tilePoster
                         x: 0
-                        y: 0
+                        y: tileMouse.containsMouse ? -4 : 0
                         width: tile.width - 14
                         height: width * 1.5
                         source: tile.modelData.poster
                         title: tile.modelData.title
                         border.width: tileMouse.containsMouse ? 2 : 0
                         border.color: theme.accent
-                        scale: tileMouse.containsMouse ? 1.02 : 1
-                        Behavior on scale { NumberAnimation { duration: 120 } }
+                        Behavior on y { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                         CountBadge {
                             objectName: "issueBadge"
                             anchors { top: parent.top; right: parent.right; margins: 6 }
@@ -1880,6 +2139,54 @@ Rectangle {
                 }
             }
 
+            // Needs a look's kinds of problem, to show one at a time.
+            Flow {
+                objectName: "problemKinds"
+                visible: root.page === 2 && root.problemKinds.length > 1
+                Layout.fillWidth: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+                Layout.bottomMargin: 10
+                spacing: 6
+                Repeater {
+                    model: [{ kind: "", count: root.problems.length }].concat(root.problemKinds)
+                    delegate: Rectangle {
+                        id: kindChip
+                        required property var modelData
+                        readonly property bool chosen: root.issueKind === modelData.kind
+                        objectName: "problemKind_" + (modelData.kind || "all")
+                        implicitWidth: kindRow.implicitWidth + 20
+                        implicitHeight: 28
+                        radius: 14
+                        color: chosen ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.16) : kindHover.hovered ? theme.raised : theme.panel
+                        border.color: chosen ? theme.accent : theme.border
+                        Accessible.role: Accessible.RadioButton
+                        Accessible.checked: chosen
+                        Accessible.name: kindText.text
+                        RowLayout {
+                            id: kindRow
+                            anchors.centerIn: parent
+                            spacing: 6
+                            Text {
+                                id: kindText
+                                text: kindChip.modelData.kind === "" ? qsTr("All") : (root.issueNames[kindChip.modelData.kind] ?? kindChip.modelData.kind)
+                                color: kindChip.chosen ? theme.accent : theme.text
+                                font.pixelSize: 12
+                                font.weight: kindChip.chosen ? Font.DemiBold : Font.Normal
+                            }
+                            Text {
+                                text: String(kindChip.modelData.count)
+                                color: theme.muted
+                                font.pixelSize: 11
+                                font.features: { "tnum": 1 }
+                            }
+                        }
+                        HoverHandler { id: kindHover; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { onTapped: root.issueKind = kindChip.modelData.kind }
+                    }
+                }
+            }
+
             // Needs a look: each problem, with its title's poster.
             ListView {
                 id: problemList
@@ -1892,13 +2199,13 @@ Rectangle {
                 clip: true
                 spacing: 6
                 boundsBehavior: Flickable.StopAtBounds
-                model: root.problems.length
+                model: root.problemsShown.length
                 ScrollBar.vertical: MediaScrollBar {}
                 FastWheel { flickable: problemList }
                 delegate: Rectangle {
                     id: problemRow
                     required property int index
-                    readonly property var modelData: root.problems[index] ?? ({ title: ({}), issue: ({}) })
+                    readonly property var modelData: root.problemsShown[index] ?? ({ title: ({}), issue: ({}) })
                     width: problemList.width - 12
                     implicitHeight: 72
                     radius: 10 * theme.corner
@@ -2270,64 +2577,23 @@ Rectangle {
                     }
                 }
 
-                // The video, audio, and subtitles its videos have between them.
-                Rectangle {
+                // A show's video, audio, and subtitles across its episodes, as tiles; a movie's are on each file.
+                Section {
                     id: techCard
                     objectName: "detailTech"
-                    Layout.fillWidth: true
                     readonly property var tech: detail.title.tech ?? null
-                    readonly property var rows: !tech ? [] : [
-                        [qsTr("Resolution"), (tech.resolutions || []).map(value => root.qualityName(value) === value ? value : qsTr("%1 (%2)").arg(root.qualityName(value)).arg(value)).join(", ")],
-                        [qsTr("Video"), (tech.videoCodecs || []).join(", ")],
-                        [qsTr("HDR"), (tech.hdr || []).join(", ")],
-                        [qsTr("Audio"), (tech.audioCodecs || []).join(", ")],
-                        [qsTr("Audio languages"), (tech.audioLanguages || []).join(", ")],
-                        [qsTr("Subtitles"), [(tech.subtitleLanguages || []).join(", "),
-                                             tech.sidecars ? root.count(tech.sidecars, qsTr("%1 subtitle file"), qsTr("%1 subtitle files")) : ""]
-                                            .filter(value => value).join("  ·  ") || (tech.subtitles ? "" : qsTr("None"))]
-                    ].filter(row => row[1])
-                    visible: root.detailsOn && tech !== null
-                    implicitHeight: techColumn.implicitHeight + 28
-                    radius: 12 * theme.corner
-                    color: theme.panel
-                    border.color: theme.border
-                    ColumnLayout {
-                        id: techColumn
-                        anchors { fill: parent; margins: 14 }
-                        spacing: 8
-                        GroupHeading { text: detail.title.kind === "show" ? qsTr("Video and audio, across its episodes") : qsTr("Video and audio") }
-                        GridLayout {
-                            Layout.fillWidth: true
-                            columns: 2
-                            columnSpacing: 14
-                            rowSpacing: 4
-                            Repeater {
-                                model: techCard.rows
-                                delegate: Text {
-                                    required property var modelData
-                                    required property int index
-                                    Layout.row: index
-                                    Layout.column: 0
-                                    text: modelData[0]
-                                    color: theme.muted
-                                    font.pixelSize: 12
-                                }
-                            }
-                            Repeater {
-                                model: techCard.rows
-                                delegate: Text {
-                                    required property var modelData
-                                    required property int index
-                                    Layout.row: index
-                                    Layout.column: 1
-                                    Layout.fillWidth: true
-                                    text: modelData[1]
-                                    color: theme.text
-                                    font.pixelSize: 12
-                                    wrapMode: Text.WordWrap
-                                }
-                            }
-                        }
+                    heading: qsTr("Video and audio, across its episodes")
+                    visible: root.detailsOn && tech !== null && detail.title.kind === "show"
+                    FactGrid {
+                        facts: !techCard.tech ? [] : [
+                            { key: "resolution", label: qsTr("Resolution"), value: (techCard.tech.resolutions || []).map(value => root.qualityName(value)).join(", ") },
+                            { key: "video", label: qsTr("Video"), value: (techCard.tech.videoCodecs || []).join(", ") },
+                            { key: "hdr", label: qsTr("HDR"), value: (techCard.tech.hdr || []).join(", ") || qsTr("None") },
+                            { key: "audio", label: qsTr("Audio"), value: (techCard.tech.audioCodecs || []).join(", ") },
+                            { key: "language", label: qsTr("Audio languages"), value: (techCard.tech.audioLanguages || []).join(", ") || qsTr("Not tagged") },
+                            { key: "subtitles", label: qsTr("Subtitles"), value: (techCard.tech.subtitleLanguages || []).join(", ") || qsTr("None"),
+                              badge: techCard.tech.sidecars ? root.count(techCard.tech.sidecars, qsTr("%1 file"), qsTr("%1 files")) : "", badgeLevel: "info" }
+                        ]
                     }
                 }
 
@@ -2401,9 +2667,18 @@ Rectangle {
                                             width: 46
                                             height: 30
                                             radius: 7 * theme.corner
-                                            color: modelData.state === "missing" ? "transparent" : Qt.rgba(tone.r, tone.g, tone.b, 0.13)
-                                            border.color: Qt.rgba(tone.r, tone.g, tone.b, modelData.state === "missing" ? 0.45 : 0.4)
-                                            border.width: 1
+                                            readonly property bool chosen: !!modelData.path && root.openEpisode === modelData.path
+                                            color: modelData.state === "missing" ? "transparent" : Qt.rgba(tone.r, tone.g, tone.b, chosen ? 0.3 : chipHover.hovered ? 0.2 : 0.13)
+                                            border.color: chosen ? theme.accent : Qt.rgba(tone.r, tone.g, tone.b, modelData.state === "missing" ? 0.45 : 0.4)
+                                            border.width: chosen ? 2 : 1
+                                            objectName: "chip_" + seasonCard.modelData.number + "_" + modelData.number
+                                            Accessible.role: Accessible.Button
+                                            Accessible.name: qsTr("Episode %1").arg(modelData.number)
+                                            TapHandler {
+                                                enabled: chip.modelData.state !== "missing"
+                                                cursorShape: Qt.PointingHandCursor
+                                                onTapped: root.openEpisode = chip.chosen ? "" : chip.modelData.path
+                                            }
                                             Text {
                                                 anchors.centerIn: parent
                                                 text: "E" + String(chip.modelData.number).padStart(2, "0")
@@ -2434,6 +2709,92 @@ Rectangle {
                                                   + (root.mediaLine(chip.modelData) ? "\n" + root.mediaLine(chip.modelData) : "")
                                                   + ((chip.modelData.qualities || []).length > 1 ? "\n" + qsTr("Here in %1").arg(chip.modelData.qualities.join(", ")) : "")
                                                   + (chip.modelData.state === "twice" ? "\n" + qsTr("There's another copy of this episode.") : "")
+                                        }
+                                    }
+                                }
+                                // The episode chosen above: what it is, its facts, and what's missing.
+                                Rectangle {
+                                    id: episodeCard
+                                    objectName: "episodeCard"
+                                    readonly property var episode: (seasonCard.modelData.episodes || []).find(entry => entry.path === root.openEpisode) ?? null
+                                    readonly property var values: episode?.metadata?.values ?? ({})
+                                    readonly property var lacks: root.metadataFor(detail.title) ? (episode?.metadata?.missing ?? []) : []
+                                    Layout.fillWidth: true
+                                    visible: episode !== null
+                                    implicitHeight: episodeColumn.implicitHeight + 24
+                                    radius: 10 * theme.corner
+                                    color: theme.raised
+                                    border.color: theme.border
+                                    ColumnLayout {
+                                        id: episodeColumn
+                                        anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12 }
+                                        spacing: 8
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 10
+                                            Text {
+                                                objectName: "episodeTitle"
+                                                Layout.fillWidth: true
+                                                text: !episodeCard.episode ? "" : [qsTr("S%1E%2").arg(String(seasonCard.modelData.number).padStart(2, "0"))
+                                                                                   .arg(String(episodeCard.episode.number).padStart(2, "0")),
+                                                                               episodeCard.values.title].filter(value => value).join("  ·  ")
+                                                color: theme.text
+                                                font.pixelSize: 14
+                                                font.weight: Font.DemiBold
+                                                elide: Text.ElideRight
+                                            }
+                                            Text {
+                                                visible: !!episodeCard.values.date
+                                                text: episodeCard.values.date || ""
+                                                color: theme.muted
+                                                font.pixelSize: 12
+                                            }
+                                            ActionButton {
+                                                iconName: "export"
+                                                tip: qsTr("Send this episode to MediaFlo's queue")
+                                                onClicked: root.sendToMediaFlo([episodeCard.episode.path])
+                                            }
+                                            ActionButton {
+                                                iconName: "folder"
+                                                tip: qsTr("Open its folder")
+                                                onClicked: root.openFolder(episodeCard.episode.path.replace(/[\\/][^\\/]*$/, ""))
+                                            }
+                                            ActionButton {
+                                                objectName: "closeEpisode"
+                                                iconName: "up"
+                                                tip: qsTr("Close")
+                                                onClicked: root.openEpisode = ""
+                                            }
+                                        }
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: episodeCard.episode?.name ?? ""
+                                            color: theme.muted
+                                            font.pixelSize: 11
+                                            elide: Text.ElideMiddle
+                                        }
+                                        Text {
+                                            Layout.fillWidth: true
+                                            visible: !!episodeCard.values.description && root.metadataFor(detail.title)
+                                            text: episodeCard.values.description || ""
+                                            color: theme.text
+                                            font.pixelSize: 12
+                                            wrapMode: Text.WordWrap
+                                            maximumLineCount: 4
+                                            elide: Text.ElideRight
+                                        }
+                                        FactGrid {
+                                            objectName: "episodeFacts"
+                                            facts: episodeCard.episode ? (root.detailsOn ? root.fileFacts(episodeCard.episode)
+                                                                          : root.fileFacts(episodeCard.episode).filter(fact => fact.key === "size")) : []
+                                        }
+                                        Text {
+                                            Layout.fillWidth: true
+                                            visible: episodeCard.lacks.length > 0
+                                            text: qsTr("Missing: %1").arg(root.fieldList(episodeCard.lacks))
+                                            color: theme.orange
+                                            font.pixelSize: 12
+                                            wrapMode: Text.WordWrap
                                         }
                                     }
                                 }
@@ -2505,10 +2866,16 @@ Rectangle {
                         GroupHeading { text: qsTr("Files") }
                         Repeater {
                             model: detail.title.kind === "movie" ? detail.title.files || [] : []
-                            delegate: RowLayout {
+                            // Each copy as MediaFlo's File card shows it: its name and what it is, then its facts as tiles.
+                            delegate: ColumnLayout {
                                 id: fileRow
                                 required property var modelData
                                 required property int index
+                                objectName: "movieFile_" + index
+                                Layout.fillWidth: true
+                                Layout.topMargin: index > 0 ? 6 : 0
+                                spacing: 8
+                                RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 10
                                 Glyph {
@@ -2526,15 +2893,6 @@ Rectangle {
                                         color: theme.text
                                         font.pixelSize: 13
                                         elide: Text.ElideMiddle
-                                    }
-                                    Text {
-                                        objectName: "fileDetails"
-                                        Layout.fillWidth: true
-                                        visible: text !== ""
-                                        text: root.mediaLine(fileRow.modelData)
-                                        color: theme.muted
-                                        font.pixelSize: 11
-                                        wrapMode: Text.WordWrap
                                     }
                                 }
                                 Rectangle {
@@ -2573,6 +2931,12 @@ Rectangle {
                                     color: theme.muted
                                     font.pixelSize: 12
                                     font.features: { "tnum": 1 }
+                                }
+                                }
+                                FactGrid {
+                                    objectName: "fileFacts"
+                                    visible: root.detailsOn && !fileRow.modelData.extra && (!!fileRow.modelData.media || (fileRow.modelData.sidecars || []).length > 0)
+                                    facts: visible ? root.fileFacts(fileRow.modelData).filter(fact => fact.key !== "size") : []
                                 }
                             }
                         }
@@ -2614,11 +2978,11 @@ Rectangle {
                 }
                 ActionButton {
                     objectName: "sendAllProblems"
-                    visible: root.page === 2 && root.problems.some(row => row.issue.kind !== "gap")
+                    visible: root.page === 2 && root.problemsShown.some(row => row.issue.kind !== "gap")
                     text: qsTr("Send all to MediaFlo")
                     iconName: "export"
                     tip: qsTr("Add every file with a problem, in the libraries and collections shown, to MediaFlo's queue")
-                    onClicked: root.sendToMediaFlo([].concat(...root.problems.map(row => root.issuesFiles([row.issue], row.title))))
+                    onClicked: root.sendToMediaFlo([].concat(...root.problemsShown.map(row => root.issuesFiles([row.issue], row.title))))
                 }
             }
         }

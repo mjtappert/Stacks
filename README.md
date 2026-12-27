@@ -2,7 +2,7 @@
 
 **Your whole library, on the shelf.**
 
-Version **0.2.1** · **Beta**.
+Version **0.2.2** · **Beta**.
 
 > Stacks 0.2.0 and later keep the library in SQLite and need **MediaFlo 1.19.5 or later**. Update MediaFlo first, then
 > Stacks.
@@ -22,7 +22,7 @@ units, and the SQLite that keeps Stacks' library.
 ## Install
 
 In MediaFlo, open **Settings → Plugins → Install a plugin** and enter `mjtappert/Stacks`, or install
-`Stacks-0.2.1.zip` from the latest [release](https://github.com/mjtappert/Stacks/releases).
+`Stacks-0.2.2.zip` from the latest [release](https://github.com/mjtappert/Stacks/releases).
 
 ## Libraries
 
@@ -66,7 +66,7 @@ again.
 - **Year differs from its folder**: a movie whose name and folder give different years.
 - **Not in a folder of its own**: a movie directly in the library folder.
 
-Each row can be sent to MediaFlo's queue or opened in its folder. **Send all to MediaFlo** adds every file listed.
+Chips above the list show one kind of problem at a time. Each row can be sent to MediaFlo's queue or opened in its folder. **Send all to MediaFlo** adds every file listed.
 
 ![Stacks' Needs a look tab](docs/screenshots/needs-a-look-light.png)
 
@@ -117,10 +117,18 @@ file scan also reads each video's tracks, with the same FFprobe run as its tags:
 DTS-HD Master Audio), channels, and language, its subtitle tracks, and subtitle files beside it or in a Subs folder,
 with the language and forced or SDH flags in their names, such as `Movie.en.forced.srt`.
 
-Posters show their resolution and HDR in a corner, a movie's files each have a line of details, and a title's page
-sums up what its videos have between them. A second row of filters, above the posters in every tab, picks titles by
-**Resolution**, **Video**, **HDR**, **Audio**, **Audio language**, and **Subtitles** (by language, none, or files beside
-the video), and **Sort** has **Highest resolution first**.
+Posters show their resolution and HDR in a corner. A movie's page gives each copy a File card of tiles, as MediaFlo's
+File card does: Video, with **Fast start** or **Not fast start** for MP4s, Audio, Language, Subtitles, Length, and
+Bitrate. A show's page sums up its episodes in the same tiles, and clicking an episode's chip opens its own card, with
+its title, plot, tiles, and the fields it lacks.
+
+**Advanced**, beside the filters, opens a second row that picks titles by **Resolution**, **Video**, **HDR**,
+**Audio**, **Audio language**, and **Subtitles** (by language, none, or files beside the video), in every tab; while
+it's closed it says how many of them are set. **Sort** has **Highest resolution first**.
+
+**Export to CSV…**, under Advanced, saves what the tab shows, with every filter, in a folder you choose: a row for each
+title in Movies and Shows, with its library, size, video, audio, subtitles, and how much metadata it has, or a row
+for each problem in Needs a look.
 
 ![Stacks' movies filtered to 4K](docs/screenshots/filters-light.png)
 

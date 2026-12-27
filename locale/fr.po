@@ -871,3 +871,147 @@ msgstr "Le module de Stacks n’a pas répondu. La barre d’état de MediaFlo p
 
 msgid "Stacks needs MediaFlo 1.19.5 or later, which brings the SQLite that keeps its library. Update MediaFlo, or install Stacks 0.1.2 again."
 msgstr "Stacks a besoin de MediaFlo 1.19.5 ou plus récent, qui apporte le SQLite où il garde sa bibliothèque. Mettez à jour MediaFlo, ou réinstallez Stacks 0.1.2."
+
+msgid "%1 Mb/s"
+msgstr "%1 Mb/s"
+
+msgid "%1 h %2 min"
+msgstr "%1 h %2 min"
+
+msgid "%1 min"
+msgstr "%1 min"
+
+msgid "%1 × %2"
+msgstr "%1 × %2"
+
+msgid "Advanced"
+msgstr "Avancé"
+
+msgid "Advanced (%1)"
+msgstr "Avancé (%1)"
+
+msgid "All"
+msgstr "Tout"
+
+msgid "Bitrate"
+msgstr "Débit"
+
+msgid "Choose where to save the CSV file"
+msgstr "Choisir où enregistrer le fichier CSV"
+
+msgid "Close"
+msgstr "Fermer"
+
+msgid "Details"
+msgstr "Détails"
+
+msgid "Episode %1"
+msgstr "Épisode %1"
+
+msgid "Episodes"
+msgstr "Épisodes"
+
+msgid "Export to CSV…"
+msgstr "Exporter en CSV…"
+
+msgid "Export what this tab shows as a CSV file"
+msgstr "Exporter ce que montre cet onglet en fichier CSV"
+
+msgid "Fast start"
+msgstr "Fast start"
+
+msgid "Fast start: its index comes before the video, so it plays while it downloads or streams."
+msgstr "Fast start : son index précède la vidéo, il se lit donc pendant le téléchargement ou la diffusion."
+
+msgid "Fields missing"
+msgstr "Champs manquants"
+
+msgid "File or folder"
+msgstr "Fichier ou dossier"
+
+msgid "Filter by resolution, video, HDR, audio, audio language, and subtitles, or export what's shown as a CSV file"
+msgstr "Filtrer par résolution, vidéo, HDR, audio, langue audio et sous-titres, ou exporter ce qui est affiché en fichier CSV"
+
+msgid "Folder"
+msgstr "Dossier"
+
+msgid "Hide the advanced filters and the export"
+msgstr "Masquer les filtres avancés et l’export"
+
+msgid "Inside the file: %1"
+msgstr "Dans le fichier : %1"
+
+msgid "Language"
+msgstr "Langue"
+
+msgid "Length"
+msgstr "Durée"
+
+msgid "MediaFlo's fields filled (%)"
+msgstr "Champs de MediaFlo remplis (%)"
+
+msgid "No audio"
+msgstr "Pas d’audio"
+
+msgid "Not fast start"
+msgstr "Pas fast start"
+
+msgid "Not fast start: its index is at the end, so it has to download completely before it plays. MediaFlo can fix it when it applies the file."
+msgstr "Pas fast start : son index est à la fin, il doit donc être téléchargé entièrement avant de se lire. MediaFlo peut le corriger en appliquant le fichier."
+
+msgid "Not tagged"
+msgstr "Non indiquée"
+
+msgid "Problem"
+msgstr "Problème"
+
+msgid "Problems"
+msgstr "Problèmes"
+
+msgid "S%1E%2"
+msgstr "S%1E%2"
+
+msgid "Save the titles or problems this tab shows as a spreadsheet file"
+msgstr "Enregistrer les titres ou les problèmes de cet onglet dans un fichier tableur"
+
+msgid "Saved %1 row in %2."
+msgstr "%1 ligne enregistrée dans %2."
+
+msgid "Saved %1 rows in %2."
+msgstr "%1 lignes enregistrées dans %2."
+
+msgid "Seasons"
+msgstr "Saisons"
+
+msgid "Send this episode to MediaFlo's queue"
+msgstr "Envoyer cet épisode dans la file de MediaFlo"
+
+msgid "Size"
+msgstr "Taille"
+
+msgid "Size in bytes"
+msgstr "Taille en octets"
+
+msgid "Subtitle files"
+msgstr "Fichiers de sous-titres"
+
+msgid "Subtitle languages"
+msgstr "Langues des sous-titres"
+
+msgid "That folder isn't there."
+msgstr "Ce dossier n’existe pas."
+
+msgid "The CSV file couldn't be saved."
+msgstr "Le fichier CSV n’a pas pu être enregistré."
+
+msgid "The export holds what this tab shows, with every filter above."
+msgstr "L’export contient ce que montre cet onglet, avec tous les filtres ci-dessus."
+
+msgid "Unknown"
+msgstr "Inconnue"
+
+msgid "Year"
+msgstr "Année"
+
+msgid "forced"
+msgstr "forcés"

@@ -16,6 +16,7 @@ MKV files when a title has none beside it; nothing is changed.
 """
 
 import concurrent.futures
+import csv
 import hashlib
 import json
 import os
@@ -917,6 +918,47 @@ def probe(path, ffprobe, streams=False):
         return {}
 
 
+MP4_SUFFIXES = {".mp4", ".m4v", ".mov"}
+# How far into the file the index may start and still count as fast start, as MediaFlo tells it.
+FAST_START_WITHIN = 256 * 1024
+
+
+def fast_start(path):
+    """For an MP4, True when its index (moov) comes before its media data, near the start, so it plays while it
+    streams; False when it doesn't; None for other files or when it can't be told. Reads only the boxes' headers."""
+    path = Path(path)
+    if path.suffix.lower() not in MP4_SUFFIXES:
+        return None
+    try:
+        total = os.path.getsize(path)
+        moov, media, offset = [], [], 0
+        with open(path, "rb") as source:
+            while offset + 8 <= total:
+                source.seek(offset)
+                header = source.read(16)
+                if len(header) < 8:
+                    break
+                size, name = int.from_bytes(header[:4], "big"), header[4:8]
+                if size == 1 and len(header) == 16:
+                    size = int.from_bytes(header[8:16], "big")
+                elif size == 0:
+                    size = total - offset
+                if size < 8 or offset + size > total:
+                    return None
+                if name == b"moov":
+                    moov.append(offset)
+                elif name == b"mdat":
+                    media.append(offset)
+                offset += size
+    except OSError:
+        return None
+    if len(moov) != 1:
+        return None
+    if media and min(media) < moov[0]:
+        return False
+    return moov[0] <= FAST_START_WITHIN
+
+
 def language(code):
     """A language as three capitals (ENG), or "" when it's unset or not a language."""
     code = str(code or "").strip().lower()
@@ -1089,7 +1131,7 @@ def read_one(video, kind, show_folder, mode, ffprobe, details=False):
     values, sources, media = {}, [], None
     data = probe(video, ffprobe, streams=details) if mode in ("tags", "both") or details else {}
     if details and data:
-        media = media_of(data)
+        media = {**media_of(data), "fastStart": fast_start(video)}
     if mode in ("tags", "both"):
         found = tags_of(video, ffprobe, data)
         if found:
@@ -1377,6 +1419,59 @@ def cache_size(host):
     return total, count
 
 
+def export_csv(host, options):
+    """Save the titles or problems the window shows, by `options["keys"]`, or `options["problems"]` for Needs a look, as
+    a CSV file in `options["folder"]`, named for the tab and the day. Returns {"path"} or {"error"}."""
+    folder = Path(str(options.get("folder") or ""))
+    if not folder.is_dir():
+        return {"error": tr("That folder isn't there.")}
+    tab = str(options.get("tab") or "movies")
+    names = {"movies": tr("Movies"), "shows": tr("Shows"), "problems": tr("Needs a look")}
+    stem = f"Stacks - {names.get(tab, tab)} - {time.strftime('%Y-%m-%d')}"
+    target, number = folder / f"{stem}.csv", 1
+    while target.exists():
+        number += 1
+        target = folder / f"{stem} ({number}).csv"
+    with closing(connect(host)) as db:
+        info = {key: json.loads(value) for key, value in db.execute("SELECT key, value FROM info")}
+        shelf = {key: json.loads(text) for key, text in db.execute("SELECT key, shelf FROM titles")}
+    libraries = {library["id"]: library["name"] for library in info.get("libraries") or []}
+    join = lambda values: ", ".join(str(value) for value in values or [])
+    if tab == "problems":
+        header = [tr("Title"), tr("Year"), tr("Problem"), tr("Details"), tr("File or folder"), tr("Library")]
+        rows = []
+        for problem in options.get("problems") or []:
+            title = shelf.get(str(problem.get("key", "")), {})
+            rows.append([title.get("title", ""), title.get("year", ""), str(problem.get("name") or problem.get("kind") or ""),
+                         str(problem.get("details") or ""), str(problem.get("path") or ""), libraries.get(title.get("library"), "")])
+    else:
+        header = [tr("Title"), tr("Year"), tr("Library"), tr("Collection"), tr("Size in bytes"), tr("Seasons"), tr("Episodes"),
+                  tr("Resolution"), tr("Video"), tr("HDR"), tr("Audio"), tr("Audio languages"), tr("Subtitle languages"),
+                  tr("Subtitle files"), tr("MediaFlo's fields filled (%)"), tr("Fields missing"), tr("Problems"), tr("Folder")]
+        rows = []
+        for key in options.get("keys") or []:
+            title = shelf.get(str(key))
+            if not title:
+                continue
+            tech, metadata = title.get("tech") or {}, title.get("metadata")
+            rows.append([title.get("title", ""), title.get("year", ""), libraries.get(title.get("library"), ""), title.get("collection", ""),
+                         title.get("size", 0), title.get("seasonCount", "") if title.get("kind") == "show" else "",
+                         title.get("episodes", "") if title.get("kind") == "show" else "",
+                         join(tech.get("resolutions")), join(tech.get("videoCodecs")), join(tech.get("hdr")), join(tech.get("audioCodecs")),
+                         join(tech.get("audioLanguages")), join(tech.get("subtitleLanguages")), tech.get("sidecars", "") if tech else "",
+                         100 - metadata["percent"] if metadata else "", metadata["missing"] if metadata else "",
+                         len(title.get("issues") or []), title.get("folder", "")])
+    try:
+        # With a byte-order mark, so Excel reads accents and other languages' titles as they are.
+        with open(target, "w", encoding="utf-8-sig", newline="") as file:
+            writer = csv.writer(file)
+            writer.writerow(header)
+            writer.writerows(rows)
+    except OSError as error:
+        return {"error": str(error)}
+    return {"path": str(target), "rows": len(rows)}
+
+
 def query(name, options, host):
     if sqlite3 is None:
         _tr[0] = host.tr if hasattr(host, "tr") else _tr[0]
@@ -1389,6 +1484,8 @@ def query(name, options, host):
         return shelf(host, since=options.get("since", 0))
     if name == "title":
         return full_title(host, options.get("key", ""))
+    if name == "export":
+        return json.dumps(export_csv(host, options))
     if name == "cache":
         total, count = cache_size(host)
         return json.dumps({"bytes": total, "files": count})
