@@ -21,7 +21,7 @@ Rectangle {
     readonly property bool supported: !!host && typeof host.runAction === "function" && job.canRunActions === true
     readonly property var action: job.uploadAction || ({ name: "", running: false, ok: true, text: "", progress: -1 })
     // The file scan, then reading metadata, which follows it when that's on.
-    readonly property bool scanning: (action.name === "scan" || action.name === "metadata") && action.running === true
+    readonly property bool scanning: ["scan", "metadata", "backup", "restore"].indexOf(action.name) >= 0 && action.running === true
     readonly property bool readingMetadata: action.name === "metadata" && action.running === true
     // What Stacks reads after a file scan: the tags inside the videos, their .nfo files, both, or nothing ("off").
     // "" until it's chosen, which Stacks asks the first time it opens.
@@ -44,6 +44,20 @@ Rectangle {
         return (fields || []).map(field => fieldNames[field] ?? field).join(", ")
     }
     property bool fullMetadata: false
+    // While metadata is read, the titles saved since this time, by the worker's clock, are asked for again.
+    property real changesSince: 0
+    // The backups of the library, newest first, as the settings list them.
+    property var backups: ({ backups: [], bytes: 0 })
+    property string confirmRestore: ""
+    readonly property bool backupsOn: saved.backups !== false
+    readonly property string backupKeep: saved.backupKeep || "count:10"
+    readonly property var backupKeeps: [
+        { label: qsTr("The newest 3"), value: "count:3" }, { label: qsTr("The newest 5"), value: "count:5" },
+        { label: qsTr("The newest 10"), value: "count:10" }, { label: qsTr("The newest 20"), value: "count:20" },
+        { label: qsTr("The newest 50"), value: "count:50" }, { label: qsTr("For a week"), value: "days:7" },
+        { label: qsTr("For a month"), value: "days:30" }, { label: qsTr("For 3 months"), value: "days:90" },
+        { label: qsTr("For a year"), value: "days:365" }
+    ]
     // The libraries whose metadata isn't read, by id; every other library's is, including any added later.
     // A list saved in MediaFlo's settings comes back as a list-like, or a string when it held one.
     readonly property var metadataSkipped: !saved.metadataSkipped ? []
@@ -61,8 +75,10 @@ Rectangle {
     readonly property var libraryMetadata: {
         const found = {}
         for (const title of titles) {
-            const entry = found[title.library] ?? (found[title.library] = { titles: 0, read: 0, filled: 0 })
+            const entry = found[title.library] ?? (found[title.library] = { titles: 0, read: 0, filled: 0, details: 0 })
             entry.titles += 1
+            if (title.tech)
+                entry.details += 1
             if (title.metadata) {
                 entry.read += 1
                 entry.filled += 100 - title.metadata.percent
@@ -115,11 +131,85 @@ Rectangle {
                 named.push(title.collection)
         return named
     }
+    // Reading each video's tracks and subtitle files, which the details filters look at. On unless turned off.
+    readonly property bool detailsOn: saved.mediaDetails !== false
+    // The warning badge on posters with problems; on unless turned off.
+    readonly property bool issueBadges: saved.issueBadges !== false
+    property string resolutionFilter: saved.resolutionFilter || ""
+    property string videoCodecFilter: saved.videoCodecFilter || ""
+    property string hdrFilter: saved.hdrFilter || ""
+    property string audioFilter: saved.audioFilter || ""
+    property string audioLanguageFilter: saved.audioLanguageFilter || ""
+    // "", "none" for no subtitles, "sidecar" for subtitle files beside the video, or a language (ENG).
+    property string subtitleFilter: saved.subtitleFilter || ""
+    readonly property bool detailsFiltered: detailsOn && (resolutionFilter + videoCodecFilter + hdrFilter + audioFilter
+                                                          + audioLanguageFilter + subtitleFilter) !== ""
+    // What the titles' videos have between them, for the details filters' choices.
+    readonly property var detailsChoices: {
+        const found = { resolutions: {}, videoCodecs: {}, hdr: {}, audioCodecs: {}, audioLanguages: {}, subtitleLanguages: {} }
+        let any = false
+        for (const title of titles) {
+            if (!title.tech)
+                continue
+            any = true
+            for (const name in found)
+                for (const value of title.tech[name] || [])
+                    found[name][value] = true
+        }
+        const ranks = { "4320p": 8, "2160p": 7, "1440p": 6, "1080p": 5, "720p": 4, "576p": 3, "480p": 2 }
+        const result = { any: any }
+        for (const name in found)
+            result[name] = Object.keys(found[name]).sort(name === "resolutions" ? (a, b) => (ranks[b] || 0) - (ranks[a] || 0) : undefined)
+        return result
+    }
+    function qualityName(resolution) {
+        return resolution === "2160p" ? qsTr("4K") : resolution === "4320p" ? qsTr("8K") : resolution
+    }
+    function matchesDetails(title) {
+        if (!detailsFiltered)
+            return true
+        const tech = title.tech
+        if (!tech)
+            return false
+        const has = (list, value) => (list || []).indexOf(value) >= 0
+        return (!resolutionFilter || has(tech.resolutions, resolutionFilter))
+            && (!videoCodecFilter || has(tech.videoCodecs, videoCodecFilter))
+            && (!hdrFilter || (hdrFilter === "none" ? (tech.hdr || []).length === 0 : has(tech.hdr, hdrFilter)))
+            && (!audioFilter || has(tech.audioCodecs, audioFilter))
+            && (!audioLanguageFilter || has(tech.audioLanguages, audioLanguageFilter))
+            && (!subtitleFilter || (subtitleFilter === "none" ? !tech.subtitles
+                                    : subtitleFilter === "sidecar" ? tech.sidecars > 0 : has(tech.subtitleLanguages, subtitleFilter)))
+    }
+    // A video's details on one line: H265 · 2160p · HDR10 · 10-bit · Dolby TrueHD 7.1 ENG, AAC 2.0 FRA · Subtitles ENG, FRA.
+    function mediaLine(video) {
+        if (!detailsOn || !video)
+            return ""
+        const media = video.media || {}
+        const picture = media.video || {}
+        const parts = [picture.codec, picture.resolution, picture.hdr, picture.bitDepth > 8 ? qsTr("%1-bit").arg(picture.bitDepth) : ""]
+        const audio = (media.audio || []).map(track => [track.codec, track.channels, track.language].filter(value => value).join(" "))
+        if (audio.length)
+            parts.push(audio.join(", "))
+        const subtitles = (media.subtitles || []).concat(video.sidecars || [])
+        if (subtitles.length) {
+            const languages = subtitles.map(track => track.language || "?").filter((value, index, list) => list.indexOf(value) === index)
+            parts.push((video.sidecars || []).length
+                ? qsTr("Subtitles %1 (%2)").arg(languages.join(", ")).arg(count(video.sidecars.length, qsTr("%1 file"), qsTr("%1 files")))
+                : qsTr("Subtitles %1").arg(languages.join(", ")))
+        }
+        return parts.filter(value => value).join("  ·  ")
+    }
+    function saveFilter(name, value) {
+        const changes = {}
+        changes[name] = value
+        save(changes)
+    }
     readonly property var filtered: {
         const words = search.trim().toLowerCase()
         return titles.filter(title => (!libraryFilter || title.library === libraryFilter)
             && (collectionFilter === "*" || title.collection === collectionFilter)
-            && (!words || title.title.toLowerCase().indexOf(words) >= 0 || (title.year || "").indexOf(words) >= 0))
+            && (!words || title.title.toLowerCase().indexOf(words) >= 0 || (title.year || "").indexOf(words) >= 0)
+            && matchesDetails(title))
     }
     readonly property var shows: sorted(filtered.filter(title => title.kind === "show"))
     readonly property var movies: sorted(filtered.filter(title => title.kind === "movie"))
@@ -176,6 +266,8 @@ Rectangle {
             copy.sort((a, b) => (b.added || 0) - (a.added || 0))
         else if (sortBy === "year")
             copy.sort((a, b) => (b.year || "").localeCompare(a.year || "") || a.sort.localeCompare(b.sort))
+        else if (sortBy === "resolution")
+            copy.sort((a, b) => (b.tech?.best || 0) - (a.tech?.best || 0) || a.sort.localeCompare(b.sort))
         else if (sortBy === "size")
             copy.sort((a, b) => (b.size || 0) - (a.size || 0))
         else
@@ -191,6 +283,8 @@ Rectangle {
     function fileUrl(path) {
         if (!path)
             return ""
+        // Windows paths, such as V:\movies\General, use backslashes.
+        path = String(path).replace(/\\/g, "/")
         const encoded = path.split("/").map(part => /^[A-Za-z]:$/.test(part) ? part : encodeURIComponent(part)).join("/")
         return "file://" + (path.startsWith("/") ? "" : "/") + encoded
     }
@@ -289,6 +383,7 @@ Rectangle {
         try {
             const data = text ? JSON.parse(text) : {}
             library = data.titles ? data : ({ titles: [], libraries: [], collections: [] })
+            changesSince = data.now || 0
         } catch (error) {
             library = ({ titles: [], libraries: [], collections: [] })
         }
@@ -298,6 +393,65 @@ Rectangle {
             collectionFilter = "*"
         if (openKey)
             fetchOpenTitle()
+    }
+
+    // The titles saved since the window last asked, put in place of those it shows: metadata shows as it's read.
+    function fetchChanges() {
+        if (!supported || !hasLibrary)
+            return
+        let data = null
+        try {
+            // Asked with two seconds to spare, for a save that began before the last answer and ended after it.
+            data = JSON.parse(host.queryAction("changes", { since: Math.max(0, changesSince - 2) }) || "{}")
+        } catch (error) {
+            return
+        }
+        if (!data || !data.titles)
+            return
+        changesSince = data.now || changesSince
+        if (!data.titles.length)
+            return
+        const index = {}
+        library.titles.forEach((title, position) => index[title.key] = position)
+        const merged = library.titles.slice()
+        let changed = false
+        for (const title of data.titles)
+            if (index[title.key] !== undefined) {
+                merged[index[title.key]] = title
+                changed = true
+            }
+        if (!changed)
+            return
+        library = Object.assign({}, library, { titles: merged })
+        if (openKey && data.titles.some(title => title.key === openKey))
+            fetchOpenTitle()
+    }
+
+    function loadBackups() {
+        if (!supported)
+            return
+        try {
+            backups = JSON.parse(host.queryAction("backups", {}) || "{}")
+        } catch (error) {
+            backups = ({ backups: [], bytes: 0 })
+        }
+    }
+
+    function backUpNow() {
+        if (!supported || scanning)
+            return
+        wasScanning = true
+        ranAction = "backup"
+        host.runAction("backup", { keep: backupKeep })
+    }
+
+    function restoreBackup(name) {
+        confirmRestore = ""
+        if (!supported || scanning)
+            return
+        wasScanning = true
+        ranAction = "restore"
+        host.runAction("restore", { name: name, keep: backupKeep })
     }
 
     function loadCache() {
@@ -317,20 +471,21 @@ Rectangle {
         ranAction = "scan"
         fullMetadata = !!full
         host.runAction("scan", { folders: saved.folders || [], useSaveLocation: saved.useSaveLocation !== false,
-                                 embedded: saved.embedded !== false, full: !!full, mediaFolder: saved.mediaFolder || "" })
+                                 embedded: saved.embedded !== false, full: !!full, mediaFolder: saved.mediaFolder || "",
+                                 backups: backupsOn, keep: backupKeep })
     }
 
     // Read the tags and .nfo files after a file scan, when that's on.
     // Read the tags and .nfo files of the libraries chosen for it, or of just `only`.
     function readMetadata(full, only) {
-        if (!supported || scanning || !metadataOn)
+        if (!supported || scanning || !(metadataOn || detailsOn))
             return
         const chosen = only ? [only] : metadataLibraries
         if (chosen !== null && chosen.length === 0)
             return
         wasScanning = true
         ranAction = "metadata"
-        const options = { mode: metadataMode, full: !!full }
+        const options = { mode: metadataOn ? metadataMode : "off", details: detailsOn, full: !!full }
         if (chosen !== null)
             options.libraries = chosen
         host.runAction("metadata", options)
@@ -339,7 +494,7 @@ Rectangle {
     // The first time Stacks opens, or later in its settings.
     function chooseMetadata(mode) {
         save({ metadata: mode })
-        if (mode !== "off")
+        if (mode !== "off" || detailsOn)
             Qt.callLater(readMetadata, false)
     }
 
@@ -361,10 +516,15 @@ Rectangle {
         } catch (error) {
             stopped = false
         }
+        if (showSettings)
+            loadBackups()
         if (!action.ok && typeof host.showMessage === "function")
             host.showMessage(action.text || qsTr("The scan stopped."))
+        else if (ranAction === "restore" && typeof host.showMessage === "function")
+            host.showMessage(qsTr("Restored the backup. The library as it was is kept as a backup too."))
         // The posters are up; the metadata follows.
-        else if (ranAction === "scan" && !stopped && metadataOn)
+        // Not until metadata is chosen the first time Stacks opens, so the videos are read once, for both.
+        else if (ranAction === "scan" && !stopped && metadataMode !== "" && (metadataOn || detailsOn))
             Qt.callLater(readMetadata, fullMetadata)
     }
 
@@ -376,6 +536,14 @@ Rectangle {
         if (supported && (!hasLibrary || library.marker && library.marker !== qsTr("Missing episodes")
                           || saved.autoScan !== false && Date.now() / 1000 - (library.scanned || 0) > 86400))
             Qt.callLater(scan, false)
+    }
+
+    // Metadata shows as it's read.
+    Timer {
+        interval: 1500
+        repeat: true
+        running: root.readingMetadata
+        onTriggered: root.fetchChanges()
     }
 
     Shortcut {
@@ -462,6 +630,55 @@ Rectangle {
         }
     }
 
+    // How much of MediaFlo's fields a title's metadata has, as a ring that fills and turns from red to green.
+    component PercentRing: Item {
+        id: ring
+        property int percent: 0
+        readonly property color tone: percent >= 100 ? theme.good : percent >= 75 ? theme.yellow : percent >= 40 ? theme.orange : theme.bad
+        implicitWidth: 30
+        implicitHeight: 30
+        onPercentChanged: arc.requestPaint()
+        onToneChanged: arc.requestPaint()
+        Accessible.role: Accessible.Indicator
+        Accessible.name: qsTr("%1% of MediaFlo's fields filled").arg(percent)
+        Rectangle {
+            anchors.fill: parent
+            radius: width / 2
+            color: Qt.rgba(0, 0, 0, 0.58)
+        }
+        Canvas {
+            id: arc
+            anchors.fill: parent
+            anchors.margins: 3
+            onPaint: {
+                const context = getContext("2d")
+                context.reset()
+                const middle = width / 2, size = width / 2 - 2
+                context.lineWidth = 3
+                // The track in the ring's colour, faint, so an empty ring still reads as red.
+                context.strokeStyle = Qt.rgba(ring.tone.r, ring.tone.g, ring.tone.b, 0.35)
+                context.beginPath()
+                context.arc(middle, middle, size, 0, 2 * Math.PI)
+                context.stroke()
+                if (ring.percent <= 0)
+                    return
+                context.strokeStyle = String(ring.tone)
+                context.lineCap = "round"
+                context.beginPath()
+                context.arc(middle, middle, size, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * Math.min(1, ring.percent / 100))
+                context.stroke()
+            }
+        }
+        Text {
+            anchors.centerIn: parent
+            text: String(ring.percent)
+            color: "white"
+            font.pixelSize: ring.percent >= 100 ? 8 : 9
+            font.weight: Font.Bold
+            font.features: { "tnum": 1 }
+        }
+    }
+
     // A grey capitals heading, like MediaFlo's table headings.
     component GroupHeading: Text {
         color: theme.muted
@@ -541,8 +758,10 @@ Rectangle {
                 Accessible.name: tip
                 onClicked: {
                     root.showSettings = !root.showSettings
-                    if (root.showSettings)
+                    if (root.showSettings) {
                         root.loadCache()
+                        root.loadBackups()
+                    }
                 }
             }
             AboutButton {
@@ -668,7 +887,8 @@ Rectangle {
                     spacing: 8
                     StatusPill {
                         level: "info"
-                        label: root.readingMetadata ? qsTr("Reading metadata") : qsTr("Scanning")
+                        label: root.readingMetadata ? (root.metadataOn ? qsTr("Reading metadata") : qsTr("Reading details")) : root.action.name === "backup" ? qsTr("Backing up")
+                            : root.action.name === "restore" ? qsTr("Restoring") : qsTr("Scanning")
                     }
                     Text {
                         objectName: "stacksProgressText"
@@ -944,6 +1164,21 @@ Rectangle {
                         Layout.fillWidth: true
                         text: qsTr("Such as a 4K and a 1080p copy, told apart by labels like 2160p, 4K, 1080p, 720p, or SD in their names. Turn this off if you keep versions on purpose; true duplicates are still flagged.")
                     }
+                    FormSwitch {
+                        objectName: "mediaDetails"
+                        Layout.fillWidth: true
+                        text: qsTr("Read video, audio, and subtitle details")
+                        checked: root.detailsOn
+                        onToggled: {
+                            root.save({ mediaDetails: checked })
+                            if (checked && root.metadataMode !== "")
+                                Qt.callLater(root.readMetadata, false)
+                        }
+                    }
+                    Hint {
+                        Layout.fillWidth: true
+                        text: qsTr("After the file scan: each video's codec, resolution, HDR, audio formats and languages, and its subtitles, inside it or in files beside it, for the filters above the posters.")
+                    }
                     Labeled {
                         Layout.fillWidth: true
                         Layout.topMargin: 4
@@ -961,17 +1196,17 @@ Rectangle {
                     }
                     GroupHeading {
                         Layout.topMargin: 6
-                        visible: root.metadataOn && root.libraries.length > 0
-                        text: qsTr("Libraries to read metadata for")
+                        visible: (root.metadataOn || root.detailsOn) && root.libraries.length > 0
+                        text: qsTr("Libraries to read metadata and details for")
                     }
                     // One row for each library: whether its metadata is read, how much is there, and reading it now.
                     Repeater {
-                        model: root.metadataOn ? root.libraries : []
+                        model: root.metadataOn || root.detailsOn ? root.libraries : []
                         delegate: RowLayout {
                             id: metadataRow
                             required property var modelData
                             required property int index
-                            readonly property var stats: root.libraryMetadata[modelData.id] ?? ({ titles: 0, read: 0, filled: 0 })
+                            readonly property var stats: root.libraryMetadata[modelData.id] ?? ({ titles: 0, read: 0, filled: 0, details: 0 })
                             readonly property bool chosen: root.readsMetadata(modelData.id)
                             objectName: "metadataLibrary_" + index
                             Layout.fillWidth: true
@@ -996,9 +1231,12 @@ Rectangle {
                                 objectName: "metadataLibraryStatus_" + metadataRow.index
                                 Layout.preferredWidth: 190
                                 text: !metadataRow.chosen ? qsTr("Not read")
-                                    : metadataRow.stats.read === 0 ? qsTr("Not read yet")
-                                    : qsTr("%1% of MediaFlo's fields filled").arg(Math.round(metadataRow.stats.filled / metadataRow.stats.read))
-                                color: metadataRow.chosen && metadataRow.stats.read > 0 ? theme.text : theme.muted
+                                    : root.metadataOn && metadataRow.stats.read > 0
+                                        ? qsTr("%1% of MediaFlo's fields filled").arg(Math.round(metadataRow.stats.filled / metadataRow.stats.read))
+                                    : !root.metadataOn && metadataRow.stats.details > 0
+                                        ? root.count(metadataRow.stats.details, qsTr("Details of %1 title"), qsTr("Details of %1 titles"))
+                                    : qsTr("Not read yet")
+                                color: metadataRow.chosen && (metadataRow.stats.read > 0 || metadataRow.stats.details > 0) ? theme.text : theme.muted
                                 font.pixelSize: 12
                                 elide: Text.ElideRight
                             }
@@ -1014,7 +1252,7 @@ Rectangle {
                     }
                     ActionButton {
                         objectName: "readAllMetadata"
-                        visible: root.metadataOn && root.libraries.length > 1
+                        visible: (root.metadataOn || root.detailsOn) && root.libraries.length > 1
                         text: qsTr("Read the chosen libraries now")
                         iconName: "refresh"
                         enabled: !root.scanning && (root.metadataLibraries === null || root.metadataLibraries.length > 0)
@@ -1106,6 +1344,137 @@ Rectangle {
                 }
 
                 Card {
+                    objectName: "postersCard"
+                    Layout.fillWidth: true
+                    title: qsTr("Posters")
+                    description: qsTr("What each poster shows in its corners.")
+                    FormSwitch {
+                        objectName: "issueBadges"
+                        Layout.fillWidth: true
+                        text: qsTr("Show the warning badge on posters with something to look at")
+                        checked: root.issueBadges
+                        onToggled: root.save({ issueBadges: checked })
+                    }
+                    Hint {
+                        Layout.fillWidth: true
+                        text: qsTr("Turned off, Needs a look still lists them. With metadata read, the ring in the other corner shows how much of MediaFlo's fields each title has: green when all of them, then yellow, orange, and red.")
+                    }
+                }
+
+                Card {
+                    objectName: "backupsCard"
+                    Layout.fillWidth: true
+                    title: qsTr("Backups")
+                    description: qsTr("Copies of the library Stacks found, with its metadata, kept beside it in MediaFlo's app data. Clearing the cache keeps them.")
+                    FormSwitch {
+                        objectName: "backupsOn"
+                        Layout.fillWidth: true
+                        text: qsTr("Back up the library before each scan")
+                        checked: root.backupsOn
+                        onToggled: root.save({ backups: checked })
+                    }
+                    Hint {
+                        Layout.fillWidth: true
+                        text: qsTr("At most once an hour. A scan that finds a library empty, as when a NAS isn't there, can be undone by restoring the backup made before it.")
+                    }
+                    Labeled {
+                        Layout.fillWidth: true
+                        label: qsTr("Keep")
+                        FormSelect {
+                            objectName: "backupKeep"
+                            Layout.fillWidth: true
+                            textRole: "label"
+                            valueRole: "value"
+                            model: root.backupKeeps
+                            currentIndex: Math.max(0, model.findIndex(option => option.value === root.backupKeep))
+                            Accessible.name: qsTr("Keep backups")
+                            onActivated: root.save({ backupKeep: currentValue })
+                        }
+                    }
+                    GroupHeading {
+                        Layout.topMargin: 6
+                        text: (root.backups.backups || []).length
+                            ? qsTr("%1 · %2").arg(root.count(root.backups.backups.length, qsTr("%1 backup"), qsTr("%1 backups"))).arg(root.bytes(root.backups.bytes || 0))
+                            : qsTr("No backups yet")
+                    }
+                    // Each backup, newest first, with what it holds, and putting it back.
+                    Repeater {
+                        model: root.backups.backups || []
+                        delegate: ColumnLayout {
+                            id: backupRow
+                            required property var modelData
+                            required property int index
+                            objectName: "backup_" + index
+                            Layout.fillWidth: true
+                            spacing: 6
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 10
+                                Glyph {
+                                    Layout.preferredWidth: 16
+                                    Layout.preferredHeight: 16
+                                    iconName: "file"
+                                    ink: theme.muted
+                                }
+                                Text {
+                                    Layout.preferredWidth: 190
+                                    text: Qt.formatDateTime(new Date(backupRow.modelData.time * 1000), Locale.ShortFormat)
+                                    color: theme.text
+                                    font.pixelSize: 13
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: backupRow.modelData.shows < 0 ? qsTr("Can't be read")
+                                        : [root.count(backupRow.modelData.shows, qsTr("%1 show"), qsTr("%1 shows")),
+                                           root.count(backupRow.modelData.movies, qsTr("%1 movie"), qsTr("%1 movies")),
+                                           root.bytes(backupRow.modelData.bytes)].join("  ·  ")
+                                    color: theme.muted
+                                    font.pixelSize: 12
+                                    elide: Text.ElideRight
+                                }
+                                ActionButton {
+                                    objectName: "restoreBackup_" + backupRow.index
+                                    text: qsTr("Restore…")
+                                    iconName: "undo"
+                                    enabled: !root.scanning && backupRow.modelData.shows >= 0
+                                    onClicked: root.confirmRestore = backupRow.modelData.name
+                                }
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Layout.leftMargin: 26
+                                visible: root.confirmRestore === backupRow.modelData.name
+                                spacing: 8
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Put this backup in place of the library? The library as it is now is backed up first, so this can be undone.")
+                                    color: theme.text
+                                    font.pixelSize: 12
+                                    wrapMode: Text.WordWrap
+                                }
+                                ActionButton {
+                                    text: qsTr("Cancel")
+                                    onClicked: root.confirmRestore = ""
+                                }
+                                ActionButton {
+                                    objectName: "restoreBackupNow_" + backupRow.index
+                                    text: qsTr("Restore")
+                                    primary: true
+                                    onClicked: root.restoreBackup(backupRow.modelData.name)
+                                }
+                            }
+                        }
+                    }
+                    ActionButton {
+                        objectName: "backUpNow"
+                        text: qsTr("Back up now")
+                        iconName: "history"
+                        enabled: !root.scanning && root.hasLibrary
+                        onClicked: root.backUpNow()
+                    }
+                }
+
+                Card {
                     visible: !!root.job.app && root.job.app.supported === true
                     Layout.fillWidth: true
                     title: qsTr("Open as an app")
@@ -1193,13 +1562,17 @@ Rectangle {
                 Layout.margins: 16
                 Layout.topMargin: 12
                 Layout.bottomMargin: 12
-                implicitHeight: filterRow.implicitHeight + 24
+                implicitHeight: filterColumn.implicitHeight + 24
                 radius: 12 * theme.corner
                 color: theme.panel
                 border.color: theme.border
+                ColumnLayout {
+                    id: filterColumn
+                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12 }
+                    spacing: 10
                 RowLayout {
                     id: filterRow
-                    anchors { fill: parent; margins: 12 }
+                    Layout.fillWidth: true
                     spacing: 12
                     Labeled {
                         Layout.fillWidth: false
@@ -1267,7 +1640,8 @@ Rectangle {
                             textRole: "label"
                             valueRole: "value"
                             model: [{ label: qsTr("Title A–Z"), value: "title" }, { label: qsTr("Recently added"), value: "added" },
-                                    { label: qsTr("Newest first"), value: "year" }, { label: qsTr("Largest first"), value: "size" }]
+                                    { label: qsTr("Newest first"), value: "year" }, { label: qsTr("Largest first"), value: "size" },
+                                    { label: qsTr("Highest resolution first"), value: "resolution" }]
                             currentIndex: Math.max(0, model.findIndex(option => option.value === root.sortBy))
                             Accessible.name: qsTr("Sort")
                             onActivated: {
@@ -1279,7 +1653,7 @@ Rectangle {
                     ActionButton {
                         objectName: "clearFilters"
                         Layout.alignment: Qt.AlignBottom
-                        visible: root.libraryFilter !== "" || root.collectionFilter !== "*" || root.search !== ""
+                        visible: root.libraryFilter !== "" || root.collectionFilter !== "*" || root.search !== "" || root.detailsFiltered
                         text: qsTr("Clear")
                         iconName: "clear"
                         tip: qsTr("Show every library and collection again")
@@ -1287,9 +1661,52 @@ Rectangle {
                             root.libraryFilter = ""
                             root.collectionFilter = "*"
                             root.search = ""
-                            root.save({ libraryFilter: "", collectionFilter: "*" })
+                            root.resolutionFilter = root.videoCodecFilter = root.hdrFilter = ""
+                            root.audioFilter = root.audioLanguageFilter = root.subtitleFilter = ""
+                            root.save({ libraryFilter: "", collectionFilter: "*", resolutionFilter: "", videoCodecFilter: "", hdrFilter: "",
+                                        audioFilter: "", audioLanguageFilter: "", subtitleFilter: "" })
                         }
                     }
+                }
+                // The details filters: what the videos are, once their details are read.
+                RowLayout {
+                    id: detailsRow
+                    objectName: "detailsFilters"
+                    Layout.fillWidth: true
+                    visible: root.detailsOn && root.detailsChoices.any
+                    spacing: 12
+                    Repeater {
+                        model: [
+                            { name: "resolutionFilter", label: qsTr("Resolution"), choices: root.detailsChoices.resolutions.map(value => ({ label: root.qualityName(value), value: value })) },
+                            { name: "videoCodecFilter", label: qsTr("Video"), choices: root.detailsChoices.videoCodecs.map(value => ({ label: value, value: value })) },
+                            { name: "hdrFilter", label: qsTr("HDR"), choices: [{ label: qsTr("No HDR"), value: "none" }].concat(root.detailsChoices.hdr.map(value => ({ label: value, value: value }))) },
+                            { name: "audioFilter", label: qsTr("Audio"), choices: root.detailsChoices.audioCodecs.map(value => ({ label: value, value: value })) },
+                            { name: "audioLanguageFilter", label: qsTr("Audio language"), choices: root.detailsChoices.audioLanguages.map(value => ({ label: value, value: value })) },
+                            { name: "subtitleFilter", label: qsTr("Subtitles"), choices: [{ label: qsTr("No subtitles"), value: "none" }, { label: qsTr("Subtitle files beside the video"), value: "sidecar" }]
+                                .concat(root.detailsChoices.subtitleLanguages.map(value => ({ label: value, value: value }))) }
+                        ]
+                        delegate: Labeled {
+                            id: detailFilter
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            label: modelData.label
+                            FormSelect {
+                                objectName: detailFilter.modelData.name
+                                Layout.fillWidth: true
+                                textRole: "label"
+                                valueRole: "value"
+                                model: [{ label: qsTr("Any"), value: "" }].concat(detailFilter.modelData.choices)
+                                currentIndex: Math.max(0, model.findIndex(option => option.value === root[detailFilter.modelData.name]))
+                                Accessible.name: detailFilter.modelData.label
+                                onActivated: {
+                                    root[detailFilter.modelData.name] = currentValue
+                                    root.saveFilter(detailFilter.modelData.name, currentValue)
+                                }
+                            }
+                        }
+                    }
+                }
                 }
             }
 
@@ -1334,9 +1751,43 @@ Rectangle {
                         scale: tileMouse.containsMouse ? 1.02 : 1
                         Behavior on scale { NumberAnimation { duration: 120 } }
                         CountBadge {
+                            objectName: "issueBadge"
                             anchors { top: parent.top; right: parent.right; margins: 6 }
-                            visible: root.issuesOf(tile.modelData).length > 0
+                            visible: root.issueBadges && root.issuesOf(tile.modelData).length > 0
                             text: String(root.issuesOf(tile.modelData).length)
+                        }
+                        // Made only for posters that show it: each ring is a canvas of its own.
+                        Loader {
+                            anchors { top: parent.top; left: parent.left; margins: 5 }
+                            active: root.metadataFor(tile.modelData) && !!tile.modelData.metadata
+                            sourceComponent: PercentRing {
+                                objectName: "metadataRing"
+                                percent: 100 - (tile.modelData.metadata?.percent ?? 100)
+                                HoverHandler { id: ringHover }
+                                ToolTip.visible: ringHover.hovered
+                                ToolTip.delay: 300
+                                ToolTip.text: qsTr("%1% of MediaFlo's fields filled").arg(percent)
+                            }
+                        }
+                        Rectangle {
+                            objectName: "qualityBadge"
+                            readonly property var tech: tile.modelData.tech ?? null
+                            anchors { right: parent.right; bottom: parent.bottom; margins: 6 }
+                            visible: root.detailsOn && !!tech && (tech.resolutions || []).length > 0
+                            implicitWidth: qualityLabel.implicitWidth + 10
+                            implicitHeight: 18
+                            radius: 5
+                            color: Qt.rgba(0, 0, 0, 0.62)
+                            Text {
+                                id: qualityLabel
+                                anchors.centerIn: parent
+                                text: !parent.tech ? "" : [root.qualityName((parent.tech.resolutions || [])[0] || ""),
+                                       (parent.tech.hdr || []).length ? (parent.tech.hdr.indexOf("Dolby Vision") >= 0 ? qsTr("DV") : qsTr("HDR")) : ""]
+                                       .filter(value => value).join(" ")
+                                color: "white"
+                                font.pixelSize: 10
+                                font.weight: Font.Bold
+                            }
                         }
                         Rectangle {
                             anchors { left: parent.left; bottom: parent.bottom; margins: 6 }
@@ -1778,6 +2229,67 @@ Rectangle {
                     }
                 }
 
+                // The video, audio, and subtitles its videos have between them.
+                Rectangle {
+                    id: techCard
+                    objectName: "detailTech"
+                    Layout.fillWidth: true
+                    readonly property var tech: detail.title.tech ?? null
+                    readonly property var rows: !tech ? [] : [
+                        [qsTr("Resolution"), (tech.resolutions || []).map(value => root.qualityName(value) === value ? value : qsTr("%1 (%2)").arg(root.qualityName(value)).arg(value)).join(", ")],
+                        [qsTr("Video"), (tech.videoCodecs || []).join(", ")],
+                        [qsTr("HDR"), (tech.hdr || []).join(", ")],
+                        [qsTr("Audio"), (tech.audioCodecs || []).join(", ")],
+                        [qsTr("Audio languages"), (tech.audioLanguages || []).join(", ")],
+                        [qsTr("Subtitles"), [(tech.subtitleLanguages || []).join(", "),
+                                             tech.sidecars ? root.count(tech.sidecars, qsTr("%1 subtitle file"), qsTr("%1 subtitle files")) : ""]
+                                            .filter(value => value).join("  ·  ") || (tech.subtitles ? "" : qsTr("None"))]
+                    ].filter(row => row[1])
+                    visible: root.detailsOn && tech !== null
+                    implicitHeight: techColumn.implicitHeight + 28
+                    radius: 12 * theme.corner
+                    color: theme.panel
+                    border.color: theme.border
+                    ColumnLayout {
+                        id: techColumn
+                        anchors { fill: parent; margins: 14 }
+                        spacing: 8
+                        GroupHeading { text: detail.title.kind === "show" ? qsTr("Video and audio, across its episodes") : qsTr("Video and audio") }
+                        GridLayout {
+                            Layout.fillWidth: true
+                            columns: 2
+                            columnSpacing: 14
+                            rowSpacing: 4
+                            Repeater {
+                                model: techCard.rows
+                                delegate: Text {
+                                    required property var modelData
+                                    required property int index
+                                    Layout.row: index
+                                    Layout.column: 0
+                                    text: modelData[0]
+                                    color: theme.muted
+                                    font.pixelSize: 12
+                                }
+                            }
+                            Repeater {
+                                model: techCard.rows
+                                delegate: Text {
+                                    required property var modelData
+                                    required property int index
+                                    Layout.row: index
+                                    Layout.column: 1
+                                    Layout.fillWidth: true
+                                    text: modelData[1]
+                                    color: theme.text
+                                    font.pixelSize: 12
+                                    wrapMode: Text.WordWrap
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // A show's seasons, each with its poster and its episodes as numbered chips.
                 Repeater {
                     model: detail.title.kind === "show" ? detail.title.seasons || [] : []
@@ -1878,6 +2390,7 @@ Rectangle {
                                                 : (chip.modelData.metadata?.values?.title ? chip.modelData.metadata.values.title + "\n" : "")
                                                   + (chip.modelData.name || "") + "\n" + root.bytes(chip.modelData.size)
                                                   + (chip.lacks.length ? "\n" + qsTr("Missing: %1").arg(root.fieldList(chip.lacks)) : "")
+                                                  + (root.mediaLine(chip.modelData) ? "\n" + root.mediaLine(chip.modelData) : "")
                                                   + ((chip.modelData.qualities || []).length > 1 ? "\n" + qsTr("Here in %1").arg(chip.modelData.qualities.join(", ")) : "")
                                                   + (chip.modelData.state === "twice" ? "\n" + qsTr("There's another copy of this episode.") : "")
                                         }
@@ -1963,12 +2476,25 @@ Rectangle {
                                     iconName: "video"
                                     ink: fileRow.modelData.extra ? theme.muted : theme.text
                                 }
-                                Text {
+                                ColumnLayout {
                                     Layout.fillWidth: true
-                                    text: fileRow.modelData.name
-                                    color: theme.text
-                                    font.pixelSize: 13
-                                    elide: Text.ElideMiddle
+                                    spacing: 2
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: fileRow.modelData.name
+                                        color: theme.text
+                                        font.pixelSize: 13
+                                        elide: Text.ElideMiddle
+                                    }
+                                    Text {
+                                        objectName: "fileDetails"
+                                        Layout.fillWidth: true
+                                        visible: text !== ""
+                                        text: root.mediaLine(fileRow.modelData)
+                                        color: theme.muted
+                                        font.pixelSize: 11
+                                        wrapMode: Text.WordWrap
+                                    }
                                 }
                                 Rectangle {
                                     visible: !!fileRow.modelData.quality

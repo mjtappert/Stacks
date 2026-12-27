@@ -667,3 +667,198 @@ msgstr "Lire maintenant les bibliothèques choisies"
 
 msgid "Read the metadata of %1 now"
 msgstr "Lire maintenant les métadonnées de %1"
+
+msgid "%1 backup"
+msgstr "%1 sauvegarde"
+
+msgid "%1 backups"
+msgstr "%1 sauvegardes"
+
+msgid "%1 subtitle file"
+msgstr "%1 fichier de sous-titres"
+
+msgid "%1 subtitle files"
+msgstr "%1 fichiers de sous-titres"
+
+msgid "%1-bit"
+msgstr "%1 bits"
+
+msgid "4K"
+msgstr "4K"
+
+msgid "8K"
+msgstr "8K"
+
+msgid "After the file scan: each video's codec, resolution, HDR, audio formats and languages, and its subtitles, inside it or in files beside it, for the filters above the posters."
+msgstr "Après l’analyse des fichiers : le codec, la résolution et le HDR de chaque vidéo, ses formats et langues audio, et ses sous-titres, intégrés ou en fichiers à côté, pour les filtres au-dessus des affiches."
+
+msgid "Any"
+msgstr "Tous"
+
+msgid "At most once an hour. A scan that finds a library empty, as when a NAS isn't there, can be undone by restoring the backup made before it."
+msgstr "Au plus une fois par heure. Une analyse qui trouve une bibliothèque vide, par exemple quand un NAS n’est pas là, s’annule en restaurant la sauvegarde faite juste avant."
+
+msgid "Audio"
+msgstr "Audio"
+
+msgid "Audio language"
+msgstr "Langue audio"
+
+msgid "Audio languages"
+msgstr "Langues audio"
+
+msgid "Back up now"
+msgstr "Sauvegarder maintenant"
+
+msgid "Back up the library before each scan"
+msgstr "Sauvegarder la bibliothèque avant chaque analyse"
+
+msgid "Backing up"
+msgstr "Sauvegarde"
+
+msgid "Backing up the library…"
+msgstr "Sauvegarde de la bibliothèque…"
+
+msgid "Backups"
+msgstr "Sauvegardes"
+
+msgid "Can't be read"
+msgstr "Illisible"
+
+msgid "Copies of the library Stacks found, with its metadata, kept beside it in MediaFlo's app data. Clearing the cache keeps them."
+msgstr "Des copies de la bibliothèque trouvée par Stacks, avec ses métadonnées, gardées à côté dans les données de MediaFlo. Vider le cache les conserve."
+
+msgid "DV"
+msgstr "DV"
+
+msgid "Details of %1 title"
+msgstr "Détails de %1 titre"
+
+msgid "Details of %1 titles"
+msgstr "Détails de %1 titres"
+
+msgid "For 3 months"
+msgstr "Pendant 3 mois"
+
+msgid "For a month"
+msgstr "Pendant un mois"
+
+msgid "For a week"
+msgstr "Pendant une semaine"
+
+msgid "For a year"
+msgstr "Pendant un an"
+
+msgid "HDR"
+msgstr "HDR"
+
+msgid "Highest resolution first"
+msgstr "Plus haute résolution d’abord"
+
+msgid "Keep"
+msgstr "Conserver"
+
+msgid "Keep backups"
+msgstr "Conserver les sauvegardes"
+
+msgid "Libraries to read metadata and details for"
+msgstr "Bibliothèques dont lire les métadonnées et les détails"
+
+msgid "No HDR"
+msgstr "Sans HDR"
+
+msgid "No backups yet"
+msgstr "Pas encore de sauvegarde"
+
+msgid "No subtitles"
+msgstr "Sans sous-titres"
+
+msgid "None"
+msgstr "Aucun"
+
+msgid "Posters"
+msgstr "Affiches"
+
+msgid "Put this backup in place of the library? The library as it is now is backed up first, so this can be undone."
+msgstr "Remplacer la bibliothèque par cette sauvegarde ? La bibliothèque actuelle est d’abord sauvegardée, cela peut donc être annulé."
+
+msgid "Read video, audio, and subtitle details"
+msgstr "Lire les détails vidéo, audio et sous-titres"
+
+msgid "Reading details"
+msgstr "Lecture des détails"
+
+msgid "Reading video details · {number} of {total}"
+msgstr "Lecture des détails vidéo · {number} sur {total}"
+
+msgid "Reading video details…"
+msgstr "Lecture des détails vidéo…"
+
+msgid "Resolution"
+msgstr "Résolution"
+
+msgid "Restore"
+msgstr "Restaurer"
+
+msgid "Restored the backup. The library as it was is kept as a backup too."
+msgstr "Sauvegarde restaurée. La bibliothèque d’avant est aussi gardée en sauvegarde."
+
+msgid "Restore…"
+msgstr "Restaurer…"
+
+msgid "Restoring"
+msgstr "Restauration"
+
+msgid "Restoring the backup…"
+msgstr "Restauration de la sauvegarde…"
+
+msgid "Show the warning badge on posters with something to look at"
+msgstr "Afficher le badge d’alerte sur les affiches qui ont quelque chose à voir"
+
+msgid "Subtitle files beside the video"
+msgstr "Fichiers de sous-titres à côté de la vidéo"
+
+msgid "Subtitles"
+msgstr "Sous-titres"
+
+msgid "Subtitles %1"
+msgstr "Sous-titres %1"
+
+msgid "Subtitles %1 (%2)"
+msgstr "Sous-titres %1 (%2)"
+
+msgid "That backup can't be read."
+msgstr "Cette sauvegarde est illisible."
+
+msgid "That backup isn't there any more."
+msgstr "Cette sauvegarde n’existe plus."
+
+msgid "The newest 10"
+msgstr "Les 10 plus récentes"
+
+msgid "The newest 20"
+msgstr "Les 20 plus récentes"
+
+msgid "The newest 3"
+msgstr "Les 3 plus récentes"
+
+msgid "The newest 5"
+msgstr "Les 5 plus récentes"
+
+msgid "The newest 50"
+msgstr "Les 50 plus récentes"
+
+msgid "Turned off, Needs a look still lists them. With metadata read, the ring in the other corner shows how much of MediaFlo's fields each title has: green when all of them, then yellow, orange, and red."
+msgstr "Désactivé, À vérifier les liste toujours. Une fois les métadonnées lues, l’anneau dans l’autre coin montre la part des champs de MediaFlo que chaque titre a : vert quand ils y sont tous, puis jaune, orange et rouge."
+
+msgid "Video"
+msgstr "Vidéo"
+
+msgid "Video and audio"
+msgstr "Vidéo et audio"
+
+msgid "Video and audio, across its episodes"
+msgstr "Vidéo et audio, sur l’ensemble des épisodes"
+
+msgid "What each poster shows in its corners."
+msgstr "Ce que chaque affiche montre dans ses coins."

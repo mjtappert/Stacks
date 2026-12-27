@@ -22,10 +22,12 @@ import os
 import plistlib
 import re
 import shutil
+import sqlite3
 import subprocess
 import threading
 import time
 import xml.etree.ElementTree as ET
+from contextlib import closing
 from pathlib import Path
 
 VERSION = 1
@@ -71,6 +73,38 @@ TAGS = {"TITLE": "title", "DATE_RELEASED": "date", "DATE": "date", "DESCRIPTION"
 # What a show's tvshow.nfo can give each of its episodes.
 SHOW_NFO_FIELDS = ("series", "genre", "network", "content_rating", "studio", "cast")
 METADATA_MODES = ("tags", "nfo", "both")
+
+# Video, audio, and subtitle details, named as MediaFlo names them in filenames and its File card.
+VIDEO_CODECS = {"hevc": "H265", "h264": "H264", "vvc": "H266", "av1": "AV1", "vp9": "VP9", "vp8": "VP8", "mpeg2video": "MPEG2",
+                "mpeg1video": "MPEG1", "mpeg4": "MPEG4", "vc1": "VC1"}
+# The smallest width and height that still count as each resolution, so a cropped 1920 × 800 film is 1080p.
+RESOLUTIONS = ((7600, 4300, "4320p"), (3800, 2100, "2160p"), (2500, 1400, "1440p"), (1900, 1060, "1080p"), (1260, 700, "720p"),
+               (1000, 560, "576p"), (840, 470, "480p"))
+RESOLUTION_RANK = {name: rank for rank, (_, _, name) in enumerate(reversed(RESOLUTIONS), 1)}
+AUDIO_CODECS = {"aac": "AAC", "ac3": "Dolby Digital (AC-3)", "eac3": "Dolby Digital Plus (E-AC-3)", "truehd": "Dolby TrueHD",
+                "dts": "DTS", "flac": "FLAC", "opus": "Opus", "mp3": "MP3", "mp2": "MP2", "vorbis": "Vorbis", "alac": "ALAC"}
+AUDIO_PROFILES = {("aac", "he-aac"): "HE-AAC", ("aac", "he-aacv2"): "HE-AAC v2", ("dts", "dts-hd ma"): "DTS-HD Master Audio",
+                  ("dts", "dts-hd ma + dts:x"): "DTS-HD Master Audio + DTS:X", ("dts", "dts-hd hra"): "DTS-HD High Resolution",
+                  ("dts", "dts-es"): "DTS-ES", ("dts", "dts 96/24"): "DTS 96/24", ("dts", "dts express"): "DTS Express"}
+CHANNELS = {1: "1.0", 2: "2.0", 3: "2.1", 6: "5.1", 7: "6.1", 8: "7.1"}
+SUBTITLE_CODECS = {"subrip": "SRT", "srt": "SRT", "ass": "ASS", "ssa": "SSA", "hdmv_pgs_subtitle": "PGS", "dvd_subtitle": "VobSub",
+                   "mov_text": "Text", "webvtt": "WebVTT", "dvb_subtitle": "DVB"}
+SUBTITLE_FILES = {".srt": "SRT", ".ass": "ASS", ".ssa": "SSA", ".sub": "VobSub", ".idx": "VobSub", ".vtt": "WebVTT", ".sup": "PGS"}
+SUBTITLE_FOLDERS = ("subs", "subtitles")
+# Languages as three letters (ENG), as MP4 and MKV tracks name them, from the two letters, older codes, or names that
+# subtitle files are often named with.
+LANGUAGES = {"en": "ENG", "english": "ENG", "fr": "FRA", "fre": "FRA", "french": "FRA", "de": "DEU", "ger": "DEU", "german": "DEU",
+             "es": "SPA", "spanish": "SPA", "it": "ITA", "italian": "ITA", "ja": "JPN", "japanese": "JPN", "ko": "KOR", "korean": "KOR",
+             "zh": "ZHO", "chi": "ZHO", "chinese": "ZHO", "pt": "POR", "portuguese": "POR", "ru": "RUS", "russian": "RUS",
+             "nl": "NLD", "dut": "NLD", "dutch": "NLD", "sv": "SWE", "swedish": "SWE", "no": "NOR", "nb": "NOR", "norwegian": "NOR",
+             "da": "DAN", "danish": "DAN", "fi": "FIN", "finnish": "FIN", "pl": "POL", "polish": "POL", "cs": "CES", "cze": "CES",
+             "czech": "CES", "hu": "HUN", "hungarian": "HUN", "el": "ELL", "gre": "ELL", "greek": "ELL", "tr": "TUR", "turkish": "TUR",
+             "ar": "ARA", "arabic": "ARA", "he": "HEB", "hebrew": "HEB", "hi": "HIN", "hindi": "HIN", "th": "THA", "thai": "THA",
+             "vi": "VIE", "vietnamese": "VIE", "id": "IND", "indonesian": "IND", "uk": "UKR", "ukrainian": "UKR", "ro": "RON",
+             "rum": "RON", "romanian": "RON", "bg": "BUL", "bulgarian": "BUL", "hr": "HRV", "croatian": "HRV", "sr": "SRP",
+             "serbian": "SRP", "sk": "SLK", "slo": "SLK", "slovak": "SLK", "sl": "SLV", "slovenian": "SLV", "ms": "MSA", "may": "MSA",
+             "malay": "MSA", "fa": "FAS", "per": "FAS", "persian": "FAS", "is": "ISL", "ice": "ISL", "icelandic": "ISL"}
+SUBTITLE_FLAGS = {"forced": "forced", "sdh": "sdh", "cc": "sdh", "hi": "sdh"}
 
 _lock = threading.Lock()
 # MediaFlo's host.tr() for the scan running now: messages in MediaFlo's language, from locale/<language>.po.
@@ -530,20 +564,76 @@ def libraries(host, options):
     return found, error, server_name, collections
 
 
-def cache_file(host):
-    return Path(host.data_folder) / "library.json"
+# The library is kept in an SQLite database in the plugin's data folder: a row for each title, so a title can be
+# saved on its own as soon as it's read, and a row for what was read from each video's tags and .nfo files.
+DATABASE = "stacks.db"
+SCHEMA = 1
+BACKUPS = "backups"
+# Stacks before 0.1.3 kept the library in JSON files; the first open moves them into the database.
+LEGACY = ("library.json", "shelf.json", "metadata.json")
+# A scan backs up the library before it saves, at most this often, in seconds; Back up now always does.
+BACKUP_EVERY = 3600
+KEEP_DEFAULT = "count:10"
 
 
-def load(host):
+# The databases already set up in this run.
+_ready = set()
+
+
+def database_file(host):
+    return Path(host.data_folder) / DATABASE
+
+
+def connect(host, path=None):
+    """A connection to the library, made and filled from Stacks 0.1.2's JSON files the first time. One for each use:
+    the scan, the metadata, and the window's questions each run on threads of their own."""
+    path = Path(path or database_file(host))
+    fresh = not path.exists()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(str(path), timeout=30)
+    db.execute("PRAGMA synchronous=NORMAL")
+    # Set up once for each file: these take a lock, which would wait on a metadata read saving its titles.
+    if not fresh and str(path) in _ready:
+        return db
+    db.execute("PRAGMA journal_mode=WAL")
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS info (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS titles (key TEXT PRIMARY KEY, position INTEGER NOT NULL, library TEXT NOT NULL DEFAULT '',
+                                           data TEXT NOT NULL, shelf TEXT NOT NULL, updated REAL NOT NULL);
+        CREATE INDEX IF NOT EXISTS titles_updated ON titles (updated);
+        CREATE TABLE IF NOT EXISTS readings (path TEXT PRIMARY KEY, data TEXT NOT NULL);
+    """)
+    if fresh and path == database_file(host):
+        migrate(host, db)
+    _ready.add(str(path))
+    return db
+
+
+def has_library(host):
+    """Whether there is a library to read, so asking about one never makes an empty database."""
+    return database_file(host).exists() or (Path(host.data_folder) / "library.json").exists()
+
+
+def migrate(host, db):
+    """Move Stacks 0.1.2's library.json and metadata.json into the database, then remove the JSON files."""
+    folder = Path(host.data_folder)
     try:
-        data = json.loads(cache_file(host).read_text(encoding="utf-8"))
-        return data if data.get("version") == VERSION else {}
+        data = json.loads((folder / "library.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}
-
-
-def shelf_file(host):
-    return Path(host.data_folder) / "shelf.json"
+        data = {}
+    try:
+        readings = json.loads((folder / "metadata.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        readings = {}
+    if data.get("version") == VERSION:
+        save_library(db, data)
+    if readings:
+        save_readings(db, readings)
+    for name in LEGACY:
+        try:
+            (folder / name).unlink()
+        except OSError:
+            pass
 
 
 def slim(title):
@@ -557,41 +647,185 @@ def slim(title):
     return entry
 
 
-def write(path, data):
-    """Save `data` (text, or what JSON can hold) in place of `path` at once. JSON is written in pieces, which lets
-    MediaFlo's window run between them; json.dumps() of a large library holds it for the whole time."""
-    temporary = path.with_suffix(".part")
-    with open(temporary, "w", encoding="utf-8") as file:
-        if isinstance(data, str):
-            file.write(data)
-        else:
-            json.dump(data, file, ensure_ascii=False)
-    os.replace(temporary, path)
+def title_row(title, position, now):
+    return (title["key"], position, title.get("library", ""), json.dumps(title, ensure_ascii=False),
+            json.dumps(slim(title), ensure_ascii=False), now)
+
+
+def save_library(db, data):
+    """Put the whole library in place of what the database holds, at once."""
+    now = time.time()
+    with db:
+        db.execute("DELETE FROM titles")
+        db.executemany("INSERT INTO titles (key, position, library, data, shelf, updated) VALUES (?, ?, ?, ?, ?, ?)",
+                       [title_row(title, position, now) for position, title in enumerate(data.get("titles", []))])
+        db.execute("DELETE FROM info")
+        db.executemany("INSERT INTO info (key, value) VALUES (?, ?)",
+                       [(key, json.dumps(value, ensure_ascii=False)) for key, value in data.items() if key != "titles"])
+
+
+def load(host):
+    """The library as a scan saved it, with every title in full, or {} before the first scan."""
+    if not has_library(host):
+        return {}
+    with closing(connect(host)) as db:
+        info = {key: json.loads(value) for key, value in db.execute("SELECT key, value FROM info")}
+        if info.get("version") != VERSION:
+            return {}
+        return {**info, "titles": [json.loads(data) for (data,) in db.execute("SELECT data FROM titles ORDER BY position")]}
 
 
 def store(host, data):
-    write(cache_file(host), data)
-    write(shelf_file(host), {**data, "titles": [slim(title) for title in data.get("titles", [])]})
-    _full.clear()
+    with closing(connect(host)) as db:
+        save_library(db, data)
 
 
-# The whole library as last read, with the file's time and size, so opening titles one after another reads it once.
-_full = {}
+def update_titles(host, titles):
+    """Save these titles again, as each is read. A title a scan has since removed isn't put back."""
+    now = time.time()
+    with closing(connect(host)) as db, db:
+        db.executemany("UPDATE titles SET data = ?, shelf = ?, library = ?, updated = ? WHERE key = ?",
+                       [(json.dumps(title, ensure_ascii=False), json.dumps(slim(title), ensure_ascii=False), title.get("library", ""), now, title["key"])
+                        for title in titles])
 
 
-def full_library(host):
-    path = cache_file(host)
-    try:
-        stat = path.stat()
-    except OSError:
+def shelf(host, since=None):
+    """The library as the window shows it, as JSON: what the scan found, each title without its seasons and files,
+    and "now", to ask for what changed after it. With `since`, only the titles saved after then."""
+    if not has_library(host):
+        return "{}"
+    with closing(connect(host)) as db:
+        now = time.time()
+        info = {key: json.loads(value) for key, value in db.execute("SELECT key, value FROM info")}
+        if info.get("version") != VERSION:
+            return "{}"
+        if since is None:
+            rows = db.execute("SELECT shelf FROM titles ORDER BY position")
+        else:
+            rows = db.execute("SELECT shelf FROM titles WHERE updated > ? ORDER BY position", (float(since),))
+            info = {}
+        head = json.dumps({**info, "now": now}, ensure_ascii=False)
+        return head[:-1] + ', "titles": [' + ",".join(text for (text,) in rows) + "]}"
+
+
+def full_title(host, key):
+    if not has_library(host):
+        return ""
+    with closing(connect(host)) as db:
+        row = db.execute("SELECT data FROM titles WHERE key = ?", (str(key),)).fetchone()
+    return row[0] if row else ""
+
+
+def readings(host):
+    """What was read from each video's tags and .nfo files, by path."""
+    if not has_library(host):
         return {}
-    mark = (str(path), stat.st_mtime_ns, stat.st_size)
-    if _full.get("mark") != mark:
-        _full.clear()
-        _full.update(mark=mark, data=load(host), keys=None)
-    if _full["keys"] is None:
-        _full["keys"] = {title["key"]: title for title in _full["data"].get("titles", [])}
-    return _full
+    with closing(connect(host)) as db:
+        return {path: json.loads(data) for path, data in db.execute("SELECT path, data FROM readings")}
+
+
+def save_readings(db, found):
+    with db:
+        db.executemany("INSERT OR REPLACE INTO readings (path, data) VALUES (?, ?)",
+                       [(path, json.dumps(data, ensure_ascii=False)) for path, data in found.items()])
+
+
+# Backups: copies of the database in the data folder's backups folder, named for when they were made.
+def backups_folder(host):
+    return Path(host.data_folder) / BACKUPS
+
+
+def keep_rule(text):
+    """("count", n) or ("days", n) from "count:10" or "days:30"; ten copies for anything else."""
+    kind, _, number = str(text or KEEP_DEFAULT).partition(":")
+    try:
+        number = max(1, int(number))
+    except ValueError:
+        kind, number = "count", 10
+    return (kind, number) if kind in ("count", "days") else ("count", 10)
+
+
+def backup_files(host):
+    """The backups, newest first."""
+    folder = backups_folder(host)
+    return sorted(folder.glob("stacks-*.db"), key=lambda path: path.name, reverse=True) if folder.is_dir() else []
+
+
+def backup(host, keep=KEEP_DEFAULT):
+    """Copy the library into a new backup, then drop those `keep` no longer keeps. The new backup's path, or None
+    when there is nothing to back up."""
+    if not has_library(host):
+        return None
+    with closing(connect(host)) as db:
+        if not db.execute("SELECT 1 FROM titles LIMIT 1").fetchone():
+            return None
+        folder = backups_folder(host)
+        folder.mkdir(parents=True, exist_ok=True)
+        stamp_text = time.strftime("%Y%m%d-%H%M%S")
+        target = folder / f"stacks-{stamp_text}.db"
+        number = 1
+        while target.exists():
+            number += 1
+            target = folder / f"stacks-{stamp_text}-{number}.db"
+        temporary = target.with_suffix(".part")
+        with closing(sqlite3.connect(str(temporary))) as copy:
+            db.backup(copy)
+        os.replace(temporary, target)
+    prune_backups(host, keep, kept=target)
+    return target
+
+
+def prune_backups(host, keep, kept=None):
+    kind, number = keep_rule(keep)
+    files = backup_files(host)
+    if kind == "count":
+        old = files[number:]
+    else:
+        cutoff = time.time() - number * 86400
+        old = [path for path in files if path.stat().st_mtime < cutoff]
+    for path in old:
+        if path != kept:
+            path.unlink(missing_ok=True)
+
+
+def read_only(path):
+    """An SQLite address that opens `path` read-only, with a drive letter and backslashes on Windows."""
+    return Path(path).resolve().as_uri() + "?mode=ro"
+
+
+def backup_due(host):
+    files = backup_files(host)
+    return not files or time.time() - files[0].stat().st_mtime >= BACKUP_EVERY
+
+
+def describe_backup(path):
+    """{"name", "time", "bytes", "shows", "movies"} for a backup; the counts are -1 when it can't be read."""
+    entry = {"name": path.name, "time": path.stat().st_mtime, "bytes": size_of(path), "shows": -1, "movies": -1}
+    try:
+        with closing(sqlite3.connect(read_only(path), uri=True)) as db:
+            counts = dict(db.execute("SELECT json_extract(shelf, '$.kind'), COUNT(*) FROM titles GROUP BY 1"))
+        entry.update(shows=counts.get("show", 0), movies=counts.get("movie", 0))
+    except sqlite3.Error:
+        pass
+    return entry
+
+
+def restore(host, name, keep=KEEP_DEFAULT):
+    """Put the backup called `name` in place of the library, after backing up the library as it is, so a restore can
+    be undone. Returns the backup made of the library as it was, or None when there was nothing to back up."""
+    source = backups_folder(host) / Path(str(name)).name
+    if not source.is_file() or not source.name.startswith("stacks-") or source.suffix != ".db":
+        raise ValueError(tr("That backup isn't there any more."))
+    with closing(sqlite3.connect(read_only(source), uri=True)) as check:
+        if check.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise ValueError(tr("That backup can't be read."))
+    # Kept whatever the rule says, so the library as it was can always be put back.
+    before = backup(host, keep)
+    with closing(sqlite3.connect(read_only(source), uri=True)) as copy, closing(connect(host)) as db:
+        copy.backup(db)
+    if before is not None:
+        prune_backups(host, keep, kept=before)
+    return before
 
 
 def scan(host, options):
@@ -613,7 +847,10 @@ def scan(host, options):
             if host.cancelled.is_set():
                 return None
             host.report(tr("Looking through {name}…").format(name=library["name"]), 0.0)
-            for folder, kind, collection, loose in titles_in(Path(root), library["kind"], collections):
+            # A library folder named for a collection, such as movies/General beside movies/Additional, is that collection.
+            known = {name.casefold(): name for name in collections}
+            for folder, kind, collection, loose in titles_in(Path(root), library["kind"], collections,
+                                                             collection=known.get(Path(root).name.casefold(), "")):
                 candidates.append((library, Path(root), folder, kind, collection, loose))
     titles, reused, started = [], 0, time.monotonic()
     for number, (library, root, folder, kind, collection, loose) in enumerate(candidates):
@@ -637,10 +874,13 @@ def scan(host, options):
                             number / max(1, len(candidates)))
                 started = time.monotonic()
             entry = read_show(folder, art) if kind == "show" else read_movie(root if loose else folder, art, loose)
-            if old is not None and old.get("metadata"):
-                # What was read for its files stays until the metadata is read again, after this scan.
-                read = {video["path"]: video["metadata"] for video in videos_of(old) if video.get("metadata")}
-                attach(entry, {path: read[path] for path in read if any(video["path"] == path for video in videos_of(entry))})
+            if old is not None and (old.get("metadata") or old.get("tech")):
+                # What was read for its files stays until the metadata and details are read again, after this scan.
+                paths = {video["path"] for video in videos_of(entry)}
+                read = {video["path"]: {**(video.get("metadata") or {"values": {}, "sources": []}), "media": video.get("media")}
+                        for video in videos_of(old) if video["path"] in paths}
+                attach(entry, read, metadata=bool(old.get("metadata")), details=bool(old.get("tech")),
+                       sidecar_files={video["path"]: video.get("sidecars", []) for video in videos_of(old) if video["path"] in paths})
         entry = {**entry, "key": key, "signature": mark, "library": library["id"], "collection": collection,
                  "sort": sort_title(entry["title"])}
         titles.append(entry)
@@ -649,22 +889,116 @@ def scan(host, options):
             "libraries": [{key: library[key] for key in ("id", "name", "kind", "source", "paths", "missing")} for library in found],
             "titles": titles, "reused": reused}
     with _lock:
+        # The library as it was, before this scan replaces it: a scan of a NAS that wasn't there finds nothing.
+        if options.get("backups", True) and backup_due(host):
+            host.report(tr("Backing up the library…"), 1.0)
+            backup(host, options.get("keep") or KEEP_DEFAULT)
         store(host, data)
     host.report(tr("Done"), 1.0)
     return data
 
 
-def tags_of(path, ffprobe):
-    """MediaFlo's fields from the tags inside a video, as FFprobe reads them. {} when it can't be read."""
+def probe(path, ffprobe, streams=False):
+    """FFprobe's answer for a video: its tags, and with `streams` its tracks too. {} when it can't be read."""
     if not ffprobe:
         return {}
+    entries = ["-show_format", "-show_streams"] if streams else ["-show_entries", "format_tags"]
     try:
-        done = subprocess.run([ffprobe, "-v", "error", "-show_entries", "format_tags", "-of", "json", str(path)],
+        done = subprocess.run([ffprobe, "-v", "error", *entries, "-of", "json", str(path)],
                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        tags = (json.loads(done.stdout or "{}").get("format") or {}).get("tags") or {}
+        return json.loads(done.stdout or "{}")
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return {}
+
+
+def language(code):
+    """A language as three capitals (ENG), or "" when it's unset or not a language."""
+    code = str(code or "").strip().lower()
+    if code in LANGUAGES:
+        return LANGUAGES[code]
+    return code.upper() if code.isascii() and code.isalpha() and len(code) == 3 and code != "und" else ""
+
+
+def audio_name(stream):
+    codec = str(stream.get("codec_name") or "").lower()
+    profile = str(stream.get("profile") or "")
+    name = AUDIO_PROFILES.get((codec, profile.lower())) or ("PCM" if codec.startswith("pcm_") else AUDIO_CODECS.get(codec)) \
+        or profile or codec.upper()
+    # Dolby's object audio, as FFprobe names the profile of TrueHD and E-AC-3 tracks that carry it.
+    return name + " + Atmos" if "atmos" in profile.lower() and "atmos" not in name.lower() else name
+
+
+def media_of(data):
+    """A video's main picture, its audio tracks, and its subtitle tracks, from FFprobe's answer with its tracks."""
+    streams = [stream for stream in data.get("streams") or [] if isinstance(stream, dict)]
+    picture = next((stream for stream in streams
+                    if stream.get("codec_type") == "video" and not (stream.get("disposition") or {}).get("attached_pic")), None)
+    video = {}
+    if picture:
+        width, height = picture.get("width") or 0, picture.get("height") or 0
+        codec = str(picture.get("codec_name") or "")
+        video = {"codec": VIDEO_CODECS.get(codec, codec.upper()), "width": width, "height": height,
+                 "resolution": next((name for wide, tall, name in RESOLUTIONS if width >= wide or height >= tall), f"{height}p" if height else ""),
+                 "bitDepth": 10 if "10" in str(picture.get("pix_fmt") or "") else 12 if "12" in str(picture.get("pix_fmt") or "") else 8}
+        sides = [entry.get("side_data_type", "") for entry in picture.get("side_data_list") or [] if isinstance(entry, dict)]
+        video["hdr"] = "Dolby Vision" if any("DOVI" in side or "Dolby Vision" in side for side in sides) \
+            else {"smpte2084": "HDR10", "arib-std-b67": "HLG"}.get(picture.get("color_transfer"), "")
+    audio = [{"codec": audio_name(stream), "channels": CHANNELS.get(stream.get("channels"), f"{stream.get('channels')}ch" if stream.get("channels") else ""),
+              "language": language((stream.get("tags") or {}).get("language")), "default": bool((stream.get("disposition") or {}).get("default"))}
+             for stream in streams if stream.get("codec_type") == "audio"]
+    subtitles = [{"format": SUBTITLE_CODECS.get(str(stream.get("codec_name") or ""), str(stream.get("codec_name") or "").upper()),
+                  "language": language((stream.get("tags") or {}).get("language")),
+                  "forced": bool((stream.get("disposition") or {}).get("forced")),
+                  "sdh": bool((stream.get("disposition") or {}).get("hearing_impaired"))}
+                 for stream in streams if stream.get("codec_type") == "subtitle"]
+    form = data.get("format") or {}
+    try:
+        duration, bitrate = float(form.get("duration") or 0), int(form.get("bit_rate") or 0)
+    except ValueError:
+        duration, bitrate = 0, 0
+    return {"video": video, "audio": audio, "subtitles": subtitles, "duration": round(duration), "bitrate": bitrate}
+
+
+def sidecars(video, listings):
+    """The subtitle files beside a video, or in a Subs folder beside it, with the language and flags in their names:
+    Movie.en.forced.srt is English and forced. `listings` keeps each folder's files for the videos beside it."""
+    video = Path(video)
+
+    def files(folder):
+        key = str(folder)
+        if key not in listings:
+            try:
+                listings[key] = [entry for entry in os.scandir(folder)]
+            except OSError:
+                listings[key] = []
+        return listings[key]
+
+    stem = video.stem.casefold()
+    found = []
+    candidates = [(entry, True) for entry in files(video.parent)]
+    for entry in files(video.parent):
+        if entry.name.casefold() in SUBTITLE_FOLDERS and entry.is_dir():
+            # A Subs folder: its files named for this video, or, beside a single movie, all of them.
+            alone = sum(1 for other in files(video.parent) if is_video(Path(other.path)) and not EXTRAS.search(Path(other.name).stem)) <= 1
+            candidates += [(inner, not alone) for inner in files(entry.path)]
+    for entry, named in candidates:
+        path = Path(entry.path)
+        kind = SUBTITLE_FILES.get(path.suffix.lower())
+        if not kind or (named and not path.name.casefold().startswith(stem + ".")):
+            continue
+        words = re.split(r"[._\- ]+", path.stem[len(video.stem):] if named else path.stem)
+        code = next((language(word) for word in words if language(word)), "")
+        flags = {SUBTITLE_FLAGS[word.casefold()] for word in words if word.casefold() in SUBTITLE_FLAGS}
+        found.append({"name": path.name, "path": str(path), "format": kind, "language": code,
+                      "forced": "forced" in flags, "sdh": "sdh" in flags})
+    return sorted(found, key=lambda entry: entry["name"].casefold())
+
+
+def tags_of(path, ffprobe, data=None):
+    """MediaFlo's fields from the tags inside a video, as FFprobe reads them. {} when it can't be read."""
+    data = probe(path, ffprobe) if data is None else data
+    tags = (data.get("format") or {}).get("tags") or {}
     values = {}
     for key, value in tags.items():
         value, upper = str(value).strip(), key.upper()
@@ -744,11 +1078,15 @@ def stamp(path):
         return None
 
 
-def read_one(video, kind, show_folder, mode, ffprobe):
-    """{"values", "sources"} for one video: the tags inside it and its .nfo files, tags first."""
-    values, sources = {}, []
+def read_one(video, kind, show_folder, mode, ffprobe, details=False):
+    """{"values", "sources", "media"} for one video: the tags inside it and its .nfo files, tags first, and with
+    `details` its video, audio, and subtitle tracks, from one FFprobe run."""
+    values, sources, media = {}, [], None
+    data = probe(video, ffprobe, streams=details) if mode in ("tags", "both") or details else {}
+    if details and data:
+        media = media_of(data)
     if mode in ("tags", "both"):
-        found = tags_of(video, ffprobe)
+        found = tags_of(video, ffprobe, data)
         if found:
             values.update(found)
             sources.append("tags")
@@ -766,7 +1104,7 @@ def read_one(video, kind, show_folder, mode, ffprobe):
             for key in SHOW_NFO_FIELDS:
                 if found.get(key):
                     values.setdefault(key, found[key])
-    return {"values": values, "sources": sources}
+    return {"values": values, "sources": sources, "media": media}
 
 
 def missing_fields(values, kind):
@@ -786,75 +1124,136 @@ def field_names(fields):
     return ", ".join(tr(FIELD_NAMES[field]) for field in fields)
 
 
-def meta_file(host):
-    return Path(host.data_folder) / "metadata.json"
-
-
 def read_metadata(host, options):
     """Read the tags and .nfo files of every movie and episode in the saved library, or in the libraries whose ids
     `options["libraries"]` lists, reusing what was read for files and .nfo files that haven't changed, and note what
     MediaFlo's fields lack. Titles in other libraries keep what they had. Returns the library, or None when stopped
     or there is none."""
     mode = options.get("mode") or "both"
+    details = options.get("details", False) is not False
     if mode not in METADATA_MODES:
+        mode = "off"
+    if mode == "off" and not details:
         return None
     _tr[0] = host.tr if hasattr(host, "tr") else (lambda text, count=None: text)
     data = load(host)
     if not data.get("titles"):
         return None
-    try:
-        saved = json.loads(meta_file(host).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        saved = {}
+    saved = readings(host)
     known = {} if options.get("full") else saved
-    ffprobe = host.tool("ffprobe") if hasattr(host, "tool") and mode in ("tags", "both") else ""
+    ffprobe = host.tool("ffprobe") if hasattr(host, "tool") and (mode in ("tags", "both") or details) else ""
     chosen = options.get("libraries")
     chosen = None if chosen is None else {str(library) for library in chosen}
     titles = [title for title in data["titles"] if chosen is None or title.get("library") in chosen]
-    jobs = []
+    results, todo, waiting_on = {}, [], {}
     for title in titles:
-        if title["kind"] == "movie":
-            jobs += [(file["path"], "movie", None) for file in title.get("files", []) if not file.get("extra")]
-        else:
-            jobs += [(episode["path"], "show", title["folder"]) for season in title.get("seasons", []) for episode in season.get("episodes", [])]
-    host.report(tr("Reading metadata…"), 0.0)
-    results, todo = {}, []
-    for path, kind, show_folder in jobs:
-        own, show = nfo_files(path, kind, show_folder)
-        mark = [mode, stamp(path)] + [stamp(nfo) for nfo in own + show]
-        old = known.get(path)
-        if old is not None and old.get("mark") == mark:
-            results[path] = old
-        else:
-            todo.append((path, kind, show_folder, mark))
+        show_folder = title["folder"] if title["kind"] == "show" else None
+        for video in videos_of(title):
+            path = video["path"]
+            own, show = nfo_files(path, title["kind"], show_folder)
+            mark = [mode, details, stamp(path)] + [stamp(nfo) for nfo in own + show]
+            old = known.get(path)
+            if old is not None and old.get("mark") == mark:
+                results[path] = old
+            else:
+                todo.append((path, title["kind"], show_folder, mark))
+                waiting_on.setdefault(title["key"], set()).add(path)
+    host.report(tr("Reading metadata…") if mode != "off" else tr("Reading video details…"), 0.0)
+    # Subtitle files are looked for every time: they come and go without the video changing.
+    listings = {}
+    found_sidecars = {video["path"]: sidecars(video["path"], listings) for title in titles for video in videos_of(title)} if details else {}
+    by_key = {title["key"]: title for title in titles}
+    owner = {path: key for key, paths in waiting_on.items() for path in paths}
+    # Titles with nothing new to read are saved first, so the window shows what's known at once.
+    ready = [title for title in titles if title["key"] not in waiting_on]
+    fresh, saved_at = {}, time.monotonic()
+
+    def flush():
+        """Save the titles whose videos have all been read, and what was read, so the window shows them now and a
+        stopped read keeps them."""
+        if ready:
+            for title in ready:
+                attach(title, results, metadata=mode != "off", details=details, sidecar_files=found_sidecars)
+            with _lock:
+                update_titles(host, ready)
+            ready.clear()
+        if fresh:
+            with _lock, closing(connect(host)) as db:
+                save_readings(db, fresh)
+            fresh.clear()
+
+    flush()
     started, done = time.monotonic(), 0
     # A few at a time: over a network each video waits mostly on its first bytes, and FFprobe runs on its own.
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        waiting = {pool.submit(read_one, path, kind, show_folder, mode, ffprobe): (path, mark) for path, kind, show_folder, mark in todo}
+        waiting = {pool.submit(read_one, path, kind, show_folder, mode, ffprobe, details): (path, mark)
+                   for path, kind, show_folder, mark in todo}
         for future in concurrent.futures.as_completed(waiting):
             if host.cancelled.is_set():
                 for other in waiting:
                     other.cancel()
+                flush()
                 return None
             path, mark = waiting[future]
             try:
                 results[path] = {**future.result(), "mark": mark}
             except Exception:
-                results[path] = {"values": {}, "sources": [], "mark": mark}
+                results[path] = {"values": {}, "sources": [], "media": None, "mark": mark}
+            fresh[path] = results[path]
+            key = owner[path]
+            waiting_on[key].discard(path)
+            if not waiting_on[key]:
+                ready.append(by_key[key])
             done += 1
             if time.monotonic() - started > 0.2:
-                host.report(tr("Reading metadata · {number} of {total}").format(number=done, total=len(todo)), done / max(1, len(todo)))
+                words = tr("Reading metadata · {number} of {total}") if mode != "off" else tr("Reading video details · {number} of {total}")
+                host.report(words.format(number=done, total=len(todo)), done / max(1, len(todo)))
                 started = time.monotonic()
-    for title in titles:
-        attach(title, results)
-    with _lock:
-        # A file scan saved since this one began keeps its titles; what was read is used next time.
-        if load(host).get("scanned") == data.get("scanned"):
-            store(host, data)
-        # What was read for other libraries stays for when they are read again.
-        write(meta_file(host), {**(saved if chosen is not None else {}), **results})
+            # Saved every second or so: each save is a transaction, and the window asks for what changed.
+            if time.monotonic() - saved_at > 1.0:
+                flush()
+                saved_at = time.monotonic()
+    flush()
     host.report(tr("Done"), 1.0)
     return data
+
+
+def attach_details(title, results, sidecar_files):
+    """Each video's tracks and subtitle files, and on the title what its videos have between them: their
+    resolutions, codecs, HDR, audio formats and languages, and subtitle languages, which the filters look at."""
+    summary = {"resolutions": set(), "videoCodecs": set(), "hdr": set(), "audioCodecs": set(), "audioLanguages": set(),
+               "subtitleLanguages": set(), "sidecars": 0, "subtitles": 0}
+    best = 0
+    for video in videos_of(title):
+        found = (results.get(video["path"]) or {}).get("media")
+        if found is not None:
+            video["media"] = found
+        video["sidecars"] = sidecar_files.get(video["path"], video.get("sidecars", []))
+        media = video.get("media") or {}
+        picture = media.get("video") or {}
+        if picture.get("resolution"):
+            summary["resolutions"].add(picture["resolution"])
+            best = max(best, RESOLUTION_RANK.get(picture["resolution"], 0))
+        if picture.get("codec"):
+            summary["videoCodecs"].add(picture["codec"])
+        if picture.get("hdr"):
+            summary["hdr"].add(picture["hdr"])
+        for track in media.get("audio") or []:
+            summary["audioCodecs"].add(track["codec"])
+            if track["language"]:
+                summary["audioLanguages"].add(track["language"])
+        for track in (media.get("subtitles") or []) + video["sidecars"]:
+            summary["subtitles"] += 1
+            if track["language"]:
+                summary["subtitleLanguages"].add(track["language"])
+        summary["sidecars"] += len(video["sidecars"])
+    if not any(video.get("media") for video in videos_of(title)) and not summary["sidecars"]:
+        title.pop("tech", None)
+        return
+    order = lambda values, key=None: sorted(values, key=key or str)
+    title["tech"] = {**{name: order(values) for name, values in summary.items() if isinstance(values, set)},
+                     "resolutions": order(summary["resolutions"], key=lambda name: -RESOLUTION_RANK.get(name, 0)),
+                     "best": best, "sidecars": summary["sidecars"], "subtitles": summary["subtitles"]}
 
 
 def videos_of(title):
@@ -864,9 +1263,13 @@ def videos_of(title):
     return [episode for season in title.get("seasons", []) for episode in season.get("episodes", [])]
 
 
-def attach(title, results):
+def attach(title, results, metadata=True, details=False, sidecar_files=None):
     """Put what was read on a title's files and episodes, a summary on the title, and a problem when MediaFlo's fields
-    aren't all there."""
+    aren't all there. With `details`, each video's tracks and subtitle files too, and a summary of them for filters."""
+    if details:
+        attach_details(title, results, sidecar_files or {})
+    if not metadata:
+        return
     title["issues"] = [issue for issue in title.get("issues", []) if issue["kind"] != "metadata"]
     kind = title["kind"]
     videos = videos_of(title)
@@ -927,12 +1330,24 @@ def summary(data):
 
 
 def action(name, options, host):
+    options = options or {}
+    if name in ("backup", "restore"):
+        _tr[0] = host.tr if hasattr(host, "tr") else (lambda text, count=None: text)
+        keep = options.get("keep") or KEEP_DEFAULT
+        with _lock:
+            if name == "backup":
+                host.report(tr("Backing up the library…"), None)
+                made = backup(host, keep)
+                return json.dumps({"backup": made.name if made else ""})
+            host.report(tr("Restoring the backup…"), None)
+            before = restore(host, options.get("name", ""), keep)
+            return json.dumps({"restored": Path(str(options.get("name", ""))).name, "backup": before.name if before else ""})
     if name not in ("scan", "metadata"):
         raise ValueError(f"Stacks has no action {name}.")
     words = "Scanning your library" if name == "scan" else "Reading metadata"
     host.activity(host.tr(words) if hasattr(host, "tr") else words, 0)
     try:
-        data = scan(host, options or {}) if name == "scan" else read_metadata(host, options or {})
+        data = scan(host, options) if name == "scan" else read_metadata(host, options)
     finally:
         host.activity("")
     if data is None:
@@ -941,46 +1356,37 @@ def action(name, options, host):
 
 
 def cache_size(host):
+    """How much the library and its artwork take, without the backups, which clearing the cache keeps."""
     total = count = 0
+    backups = backups_folder(host)
     for path in Path(host.data_folder).rglob("*"):
-        if path.is_file():
+        if path.is_file() and backups not in path.parents:
             total += size_of(path)
             count += 1
     return total, count
 
 
 def query(name, options, host):
+    options = options or {}
     if name == "library":
-        with _lock:
-            try:
-                return shelf_file(host).read_text(encoding="utf-8")
-            except OSError:
-                pass
-            # Saved by Stacks 0.1.0, before the shelf was kept beside the library.
-            data = load(host)
-            if not data:
-                return "{}"
-            text = json.dumps({**data, "titles": [slim(title) for title in data.get("titles", [])]}, ensure_ascii=False)
-            try:
-                write(shelf_file(host), text)
-            except OSError:
-                pass
-            return text
+        return shelf(host)
+    if name == "changes":
+        # The titles saved since the window last asked, while their metadata is read.
+        return shelf(host, since=options.get("since", 0))
     if name == "title":
-        with _lock:
-            title = full_library(host)["keys"].get(str((options or {}).get("key", ""))) if cache_file(host).exists() else None
-        return json.dumps(title, ensure_ascii=False) if title else ""
+        return full_title(host, options.get("key", ""))
     if name == "cache":
         total, count = cache_size(host)
         return json.dumps({"bytes": total, "files": count})
+    if name == "backups":
+        files = backup_files(host)
+        return json.dumps({"backups": [describe_backup(path) for path in files], "bytes": sum(size_of(path) for path in files)})
     if name == "clearCache":
         with _lock:
             shutil.rmtree(Path(host.data_folder) / "art", ignore_errors=True)
-            for path in (cache_file(host), shelf_file(host), meta_file(host)):
-                try:
-                    path.unlink()
-                except OSError:
-                    pass
-            _full.clear()
+            for suffix in ("", "-wal", "-shm"):
+                Path(str(database_file(host)) + suffix).unlink(missing_ok=True)
+            for legacy in LEGACY:
+                (Path(host.data_folder) / legacy).unlink(missing_ok=True)
         return "{}"
     return ""
