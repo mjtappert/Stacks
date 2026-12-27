@@ -99,7 +99,9 @@ class ScanTests(unittest.TestCase):
         return json.loads(stacks.query("library", {}, self.host))
 
     def title(self, name):
-        return next(title for title in self.library()["titles"] if title["title"] == name)
+        """A title with its seasons and files, as its own page asks for it."""
+        key = next(title["key"] for title in self.library()["titles"] if title["title"] == name)
+        return json.loads(stacks.query("title", {"key": key}, self.host))
 
     def test_shows_and_movies_are_read_with_their_libraries_and_collections(self):
         self.assertEqual(json.loads(stacks.action("scan", {}, self.host)), {"shows": 2, "movies": 3, "problems": 11, "reused": 0})
@@ -165,10 +167,45 @@ class ScanTests(unittest.TestCase):
         stacks.action("scan", {}, self.host)
         cache = json.loads(stacks.query("cache", {}, self.host))
         self.assertGreater(cache["bytes"], 0)
-        self.assertEqual(cache["files"], 4)
+        self.assertEqual(cache["files"], 5)
         stacks.query("clearCache", {}, self.host)
         self.assertEqual(json.loads(stacks.query("cache", {}, self.host))["files"], 0)
         self.assertEqual(stacks.query("library", {}, self.host), "{}")
+
+    def test_the_shelf_leaves_out_seasons_and_files_until_a_title_opens(self):
+        stacks.action("scan", {}, self.host)
+        harbor = next(title for title in self.library()["titles"] if title["title"] == "Harbor Lights")
+        self.assertFalse({"seasons", "files", "backdrop", "logo", "signature"} & set(harbor))
+        self.assertEqual((harbor["seasonCount"], harbor["episodes"]), (2, len([1 for season in self.title("Harbor Lights")["seasons"] for _ in season["episodes"]])))
+        self.assertEqual(len(self.title("Harbor Lights")["seasons"]), 2)
+        self.assertEqual(stacks.query("title", {"key": "no such title"}, self.host), "")
+
+    def test_a_library_saved_by_0_1_0_still_opens(self):
+        stacks.action("scan", {}, self.host)
+        stacks.shelf_file(self.host).unlink()
+        self.assertNotIn("seasons", self.library()["titles"][0])
+        self.assertTrue(stacks.shelf_file(self.host).exists())
+
+    def test_server_folders_are_found_under_the_folder_chosen_for_them(self):
+        # The server sees the share at /volume1/video; this computer has it mounted at <root>.
+        self.host.libraries = lambda: {"saveLocation": "", "collections": [], "server": {"kind": "plex", "name": "Plex", "error": "", "libraries": [
+            {"name": "Films", "kind": "movies", "paths": ["/volume1/video/Movies"]},
+            {"name": "TV Shows", "kind": "shows", "paths": ["/volume1/video/TV"]}]}}
+        stacks.action("scan", {}, self.host)
+        self.assertEqual([(library["paths"], library["missing"]) for library in self.library()["libraries"]],
+                         [([], ["/volume1/video/Movies"]), ([], ["/volume1/video/TV"])])
+        self.assertEqual(self.library()["titles"], [])
+        stacks.action("scan", {"mediaFolder": str(self.root)}, self.host)
+        data = self.library()
+        self.assertEqual([(library["paths"], library["missing"]) for library in data["libraries"]],
+                         [([str(self.root / "Movies")], []), ([str(self.root / "TV")], [])])
+        films = data["libraries"][0]["id"]
+        self.assertEqual(sorted(title["title"] for title in data["titles"] if title["library"] == films), ["Arrival", "Dune", "Lantern Bay"])
+        # A Windows server's paths, and a folder chosen one level up, work too.
+        self.assertEqual(stacks.on_this_computer("D:\\Media\\Movies", str(self.root)), str(self.root / "Movies"))
+        self.assertEqual(stacks.on_this_computer("/volume1/video/library/TV", str(self.root.parent)), str(self.root / "TV"))
+        self.assertIsNone(stacks.on_this_computer("/volume1/video/Music", str(self.root)))
+        self.assertIsNone(stacks.on_this_computer("/volume1/video/Movies", ""))
 
     def test_without_a_server_the_save_location_and_added_folders_are_read(self):
         self.host.libraries = lambda: {"saveLocation": str(self.root / "Movies"), "collections": [],
@@ -289,6 +326,23 @@ class WindowTests(unittest.TestCase):
         self.assertTrue(self.item("titleDetail").isVisible())
         self.assertEqual(self.item("detailTitle").property("text"), "Harbor Lights")
         self.assertTrue(self.item("season_1").isVisible())
+        # The shelf has no seasons; the open title was fetched with them.
+        self.assertFalse(self.evaluate("root.titles.some(title => 'seasons' in title)"))
+        self.assertEqual(self.evaluate("root.openTitle.seasons.length"), 2)
+
+    def test_a_library_this_computer_cant_open_says_so_and_isnt_a_filter(self):
+        reported = Host("", self.root).libraries()
+        reported["server"]["libraries"].append({"name": "Anime", "kind": "shows", "paths": ["/volume1/video/Anime"]})
+        with patch.object(UploadHost, "libraries", lambda host: reported):
+            self.evaluate("root.scan(true)")
+            self.wait_for_scan()
+        labels = [option["label"] for option in self.item("libraryFilter").property("model")]
+        self.assertEqual(labels, ["All libraries", "Films · Plex", "TV Shows · Plex"])
+        self.evaluate("root.showSettings = true")
+        QTest.qWait(50)
+        missing = [item.property("text") for item in walk(self.root_item) if item.objectName() == "libraryMissing" and item.isVisible()]
+        self.assertEqual(missing, ["Plex keeps this library in /volume1/video/Anime, which this computer can't open. Mount it here, "
+                                   "or choose where the media server's folders are below."])
 
     def test_the_cache_shows_its_size_and_clears(self):
         self.wait_for_scan()

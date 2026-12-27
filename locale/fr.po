@@ -151,9 +151,6 @@ msgstr "Stacks lit les bibliothèques que %1 indique, avec leurs dossiers tels q
 msgid "Stacks reads the libraries of the media server chosen in MediaFlo's Settings → Saving files. With none chosen, it reads MediaFlo's save location and the folders below."
 msgstr "Stacks lit les bibliothèques du serveur multimédia choisi dans Paramètres → Enregistrement de MediaFlo. Sans serveur, il lit l’emplacement d’enregistrement de MediaFlo et les dossiers ci-dessous."
 
-msgid "Not found here: %1"
-msgstr "Introuvable ici : %1"
-
 msgid "The media server's libraries couldn't be read: %1"
 msgstr "Les bibliothèques du serveur multimédia n’ont pas pu être lues : %1"
 
@@ -492,3 +489,27 @@ msgstr "Terminé"
 
 msgid "Scanning your library"
 msgstr "Analyse de votre bibliothèque"
+
+msgid "%1 keeps this library in %2, which this computer can't open. Mount it here, or choose where the media server's folders are below."
+msgstr "%1 range cette bibliothèque dans %2, que cet ordinateur ne peut pas ouvrir. Montez-la ici, ou choisissez ci-dessous où se trouvent les dossiers du serveur multimédia."
+
+msgid "Choose where the media server's folders are on this computer"
+msgstr "Choisir où se trouvent les dossiers du serveur multimédia sur cet ordinateur"
+
+msgid "Choose…"
+msgstr "Choisir…"
+
+msgid "Read the libraries where the media server says they are"
+msgstr "Lire les bibliothèques là où le serveur multimédia les indique"
+
+msgid "The media server"
+msgstr "Le serveur multimédia"
+
+msgid "The media server's folders on this computer"
+msgstr "Les dossiers du serveur multimédia sur cet ordinateur"
+
+msgid "When this computer reaches the libraries in another place, such as a NAS share mounted at /mnt/nas/video, choose that folder. Stacks finds each library's folders under it by their names."
+msgstr "Si cet ordinateur accède aux bibliothèques ailleurs, par exemple un partage NAS monté sur /mnt/nas/video, choisissez ce dossier. Stacks y retrouve les dossiers de chaque bibliothèque par leur nom."
+
+msgid "Where the media server keeps them"
+msgstr "Là où le serveur multimédia les range"
