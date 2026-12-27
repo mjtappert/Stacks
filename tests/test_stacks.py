@@ -420,6 +420,15 @@ class ScanTests(unittest.TestCase):
         # Nothing to read: neither metadata nor details.
         self.assertEqual(json.loads(stacks.action("metadata", {"mode": "off", "details": False}, self.host)), {"stopped": True})
 
+    def test_without_sqlite_stacks_says_to_update_mediaflo(self):
+        stacks.action("scan", {}, self.host)
+        with patch("stacks.sqlite3", None):
+            with self.assertRaises(ValueError) as raised:
+                stacks.action("scan", {}, self.host)
+            self.assertIn("MediaFlo 1.19.5", str(raised.exception))
+            self.assertIn("MediaFlo 1.19.5", json.loads(stacks.query("library", {}, self.host))["error"])
+            self.assertEqual(stacks.query("title", {"key": "x"}, self.host), "")
+
     def test_without_a_server_the_save_location_and_added_folders_are_read(self):
         self.host.libraries = lambda: {"saveLocation": str(self.root / "Movies"), "collections": [],
                                        "server": {"kind": "", "name": "", "error": "", "libraries": []}}
@@ -705,6 +714,16 @@ class WindowTests(unittest.TestCase):
         self.pump(0.05)
         self.assertEqual(len(self.evaluate("root.movies")), 3)
         self.assertFalse(self.item("detailsFilters").isVisible())
+
+    def test_a_worker_that_cant_answer_says_so(self):
+        self.wait_for_scan()
+        self.assertFalse(self.item("workerError").isVisible())
+        self.evaluate("root.workerError = 'Stacks needs MediaFlo 1.19.5 or later.'")
+        self.pump(0.05)
+        self.assertTrue(self.item("workerError").isVisible())
+        self.evaluate("root.cache = ({ bytes: -1, files: 0, unknown: true }); root.showSettings = true")
+        self.pump(0.05)
+        self.assertEqual(self.item("cacheSize").property("text"), "Can't tell how much space it takes")
 
     def test_artwork_on_windows_is_found_by_address(self):
         self.assertEqual(self.evaluate("root.fileUrl('V:\\\\movies\\\\General\\\\Heat (1995)\\\\poster.jpg')"),
