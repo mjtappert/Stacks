@@ -429,6 +429,40 @@ class ScanTests(unittest.TestCase):
             self.assertIn("MediaFlo 1.19.5", json.loads(stacks.query("library", {}, self.host))["error"])
             self.assertEqual(stacks.query("title", {"key": "x"}, self.host), "")
 
+    def test_fast_start_is_told_from_where_the_index_is(self):
+        def mp4(name, boxes):
+            path = self.root / name
+            path.write_bytes(b"".join(len(body).to_bytes(4, "big") if False else (8 + len(body)).to_bytes(4, "big") + kind + body
+                                      for kind, body in boxes))
+            return path
+        self.assertTrue(stacks.fast_start(mp4("fast.mp4", [(b"ftyp", b"isom"), (b"moov", b"x" * 20), (b"mdat", b"y" * 100)])))
+        self.assertFalse(stacks.fast_start(mp4("slow.mp4", [(b"ftyp", b"isom"), (b"mdat", b"y" * 100), (b"moov", b"x" * 20)])))
+        self.assertIsNone(stacks.fast_start(mp4("broken.mp4", [(b"ftyp", b"isom")]) .with_suffix(".mkv")))
+        self.assertIsNone(stacks.fast_start(mp4("odd.mp4", [(b"ftyp", b"isom"), (b"mdat", b"y")])))
+
+    def test_what_is_shown_is_exported_as_a_csv_file(self):
+        import csv as csv_module
+        stacks.action("scan", {}, self.host)
+        titles = self.library()["titles"]
+        movies = [title["key"] for title in titles if title["kind"] == "movie"]
+        out = self.root.parent / "exports"
+        out.mkdir()
+        first = json.loads(stacks.query("export", {"folder": str(out), "tab": "movies", "keys": movies}, self.host))
+        second = json.loads(stacks.query("export", {"folder": str(out), "tab": "movies", "keys": movies[:1]}, self.host))
+        self.assertEqual((first["rows"], second["rows"]), (3, 1))
+        self.assertNotEqual(first["path"], second["path"])
+        self.assertTrue(Path(first["path"]).read_bytes().startswith(b"\xef\xbb\xbf"))
+        with open(first["path"], encoding="utf-8-sig", newline="") as file:
+            rows = list(csv_module.reader(file))
+        self.assertEqual(rows[0][:4], ["Title", "Year", "Library", "Collection"])
+        self.assertEqual(sorted(row[0] for row in rows[1:]), ["Arrival", "Dune", "Lantern Bay"])
+        dune = next(title for title in titles if title["title"] == "Dune")
+        problems = json.loads(stacks.query("export", {"folder": str(out), "tab": "problems", "problems": [
+            {"key": dune["key"], "kind": "copies", "name": "More than one copy", "details": "Two videos", "path": "/x/Dune (1984).mkv"}]}, self.host))
+        with open(problems["path"], encoding="utf-8-sig", newline="") as file:
+            self.assertEqual(list(csv_module.reader(file))[1], ["Dune", "2021", "More than one copy", "Two videos", "/x/Dune (1984).mkv", "Films"])
+        self.assertIn("error", json.loads(stacks.query("export", {"folder": str(out / "nope"), "tab": "movies", "keys": movies}, self.host)))
+
     def test_without_a_server_the_save_location_and_added_folders_are_read(self):
         self.host.libraries = lambda: {"saveLocation": str(self.root / "Movies"), "collections": [],
                                        "server": {"kind": "", "name": "", "error": "", "libraries": []}}
@@ -683,9 +717,20 @@ class WindowTests(unittest.TestCase):
         self.evaluate("root.save({ metadata: 'nfo' })")
         self.put_details()
         self.pump(0.05)
+        # The details filters wait behind Advanced, so the filters take one line.
+        self.assertTrue(self.item("advancedFilters").isVisible())
+        self.assertFalse(self.item("detailsFilters").isVisible())
+        self.item("advancedFilters").clicked.emit()
+        self.pump(0.05)
         self.assertTrue(self.item("detailsFilters").isVisible())
+        self.assertTrue(self.item("exportCsv").isVisible())
         self.evaluate("root.resolutionFilter = '2160p'")
         self.assertEqual(self.evaluate("root.movies.map(title => title.title)"), ["Arrival"])
+        self.item("advancedFilters").clicked.emit()
+        self.pump(0.05)
+        self.assertEqual(self.item("advancedFilters").property("text"), "Advanced (1)")
+        self.assertFalse(self.item("detailsFilters").isVisible())
+        self.item("advancedFilters").clicked.emit()
         self.assertEqual(self.evaluate("root.shows.length"), 0)
         self.assertEqual(sorted({row["title"]["title"] for row in self.evaluate("root.problems")}), ["Arrival"])
         self.evaluate("root.resolutionFilter = ''; root.hdrFilter = 'none'")
@@ -708,7 +753,8 @@ class WindowTests(unittest.TestCase):
         key = self.evaluate("root.titles.find(title => title.title === 'Arrival').key")
         self.evaluate(f"root.openKey = {key!r}")
         self.pump(0.05)
-        self.assertTrue(self.item("detailTech").isVisible())
+        # A movie's video and audio are on each of its files; the summary across videos is for shows.
+        self.assertFalse(self.item("detailTech").isVisible())
         # Turned off, the details aren't shown or filtered by.
         self.evaluate("root.openKey = ''; root.resolutionFilter = '2160p'; root.save({ mediaDetails: false })")
         self.pump(0.05)
@@ -724,6 +770,56 @@ class WindowTests(unittest.TestCase):
         self.evaluate("root.cache = ({ bytes: -1, files: 0, unknown: true }); root.showSettings = true")
         self.pump(0.05)
         self.assertEqual(self.item("cacheSize").property("text"), "Can't tell how much space it takes")
+
+    def test_files_and_episodes_show_their_facts_as_tiles(self):
+        self.wait_for_scan()
+        host = SimpleNamespace(data_folder=self.dialog_data())
+        media = {"video": {"codec": "H265", "resolution": "2160p", "hdr": "HDR10", "bitDepth": 10, "width": 3840, "height": 2160},
+                 "audio": [{"codec": "Dolby TrueHD + Atmos", "channels": "7.1", "language": "ENG", "default": True},
+                           {"codec": "AAC", "channels": "2.0", "language": "FRA", "default": False}],
+                 "subtitles": [], "duration": 6960, "bitrate": 52000000, "fastStart": False}
+        for name in ("Dune", "Harbor Lights"):
+            key = self.evaluate(f"root.titles.find(title => title.title === '{name}').key")
+            title = json.loads(stacks.full_title(host, key))
+            for video in stacks.videos_of(title):
+                video["media"] = media
+                video["sidecars"] = [{"name": "x.en.srt", "path": "x.en.srt", "format": "SRT", "language": "ENG", "forced": False, "sdh": False}]
+            stacks.attach_details(title, {}, {})
+            stacks.update_titles(host, [title])
+        self.evaluate("root.load()")
+        key = self.evaluate("root.titles.find(title => title.title === 'Dune').key")
+        self.evaluate(f"root.openKey = {key!r}")
+        self.pump(0.05)
+        tiles = {item.property("label"): (item.property("value"), item.property("badge"))
+                 for item in walk(self.root_item) if item.objectName().startswith("fact_") and item.isVisible()}
+        self.assertEqual(tiles["Video"], ("2160p · H265 · HDR10 · 10-bit", "Not fast start"))
+        self.assertEqual(tiles["Audio"], ("Dolby TrueHD + Atmos 7.1 +1", ""))
+        self.assertEqual(tiles["Language"], ("ENG +1", ""))
+        self.assertEqual(tiles["Subtitles"], ("ENG", "1 file"))
+        self.assertEqual((tiles["Length"][0], tiles["Bitrate"][0]), ("1 h 56 min", "52 Mb/s"))
+        # A show's episode opens in a card of its own beside its season.
+        key = self.evaluate("root.titles.find(title => title.title === 'Harbor Lights').key")
+        self.evaluate(f"root.openKey = {key!r}")
+        self.pump(0.05)
+        self.assertFalse(any(item.isVisible() for item in walk(self.root_item) if item.objectName() == "episodeCard"))
+        self.evaluate("root.openEpisode = root.openTitle.seasons[0].episodes[0].path")
+        self.pump(0.05)
+        cards = [item for item in walk(self.root_item) if item.objectName() == "episodeCard" and item.isVisible()]
+        self.assertEqual(len(cards), 1)
+        self.assertTrue(self.item("episodeTitle").property("text").startswith("S01E01"))
+
+    def test_needs_a_look_shows_one_kind_of_problem_at_a_time(self):
+        self.wait_for_scan()
+        self.evaluate("root.page = 2")
+        self.pump(0.05)
+        self.assertTrue(self.item("problemKinds").isVisible())
+        everything = len(self.evaluate("root.problems"))
+        kind = self.evaluate("root.problemKinds[0].kind")
+        self.evaluate(f"root.issueKind = {kind!r}")
+        shown = self.evaluate("root.problemsShown")
+        self.assertTrue(0 < len(shown) < everything)
+        self.assertEqual({row["issue"]["kind"] for row in shown}, {kind})
+        self.assertEqual(self.item("problemList").property("count"), len(shown))
 
     def test_artwork_on_windows_is_found_by_address(self):
         self.assertEqual(self.evaluate("root.fileUrl('V:\\\\movies\\\\General\\\\Heat (1995)\\\\poster.jpg')"),
