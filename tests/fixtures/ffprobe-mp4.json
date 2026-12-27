@@ -1,0 +1,22 @@
+{
+    "format": {
+        "tags": {
+            "major_brand": "isom",
+            "minor_version": "512",
+            "compatible_brands": "isomiso2avc1mp41",
+            "title": "Safe",
+            "genre": "Drama, Sci-Fi",
+            "date": "2002-11-08",
+            "encoder": "Lavf63.16.100",
+            "ViewerRating": "8.6",
+            "iTunEXTC": "us-tv|TV-14|500|",
+            "iTunMOVI": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>cast</key>\n\t<array>\n\t\t<dict>\n\t\t\t<key>name</key>\n\t\t\t<string>Nathan Fillion, Gina Torres</string>\n\t\t</dict>\n\t</array>\n\t<key>directors</key>\n\t<array>\n\t\t<dict>\n\t\t\t<key>name</key>\n\t\t\t<string>Michael Grossman</string>\n\t\t</dict>\n\t</array>\n\t<key>producers</key>\n\t<array>\n\t\t<dict>\n\t\t\t<key>name</key>\n\t\t\t<string>Joss Whedon</string>\n\t\t</dict>\n\t</array>\n\t<key>studio</key>\n\t<string>Mutant Enemy</string>\n</dict>\n</plist>\n",
+            "season_number": "1",
+            "episode_sort": "5",
+            "network": "FOX",
+            "episode_id": "S01E05",
+            "show": "Firefly",
+            "synopsis": "Simon has to make a difficult choice."
+        }
+    }
+}

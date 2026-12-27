@@ -20,7 +20,73 @@ Rectangle {
     readonly property var saved: job.pluginSettings || ({})
     readonly property bool supported: !!host && typeof host.runAction === "function" && job.canRunActions === true
     readonly property var action: job.uploadAction || ({ name: "", running: false, ok: true, text: "", progress: -1 })
-    readonly property bool scanning: action.name === "scan" && action.running === true
+    // The file scan, then reading metadata, which follows it when that's on.
+    readonly property bool scanning: (action.name === "scan" || action.name === "metadata") && action.running === true
+    readonly property bool readingMetadata: action.name === "metadata" && action.running === true
+    // What Stacks reads after a file scan: the tags inside the videos, their .nfo files, both, or nothing ("off").
+    // "" until it's chosen, which Stacks asks the first time it opens.
+    readonly property string metadataMode: ["tags", "nfo", "both", "off"].indexOf(saved.metadata) >= 0 ? saved.metadata : ""
+    readonly property bool metadataOn: metadataMode !== "" && metadataMode !== "off"
+    readonly property var metadataModes: [
+        { label: qsTr("Tags inside the files and .nfo files"), value: "both" },
+        { label: qsTr("Only .nfo files"), value: "nfo" },
+        { label: qsTr("Only tags inside the files"), value: "tags" },
+        { label: qsTr("Don't read metadata"), value: "off" }
+    ]
+    // MediaFlo's names for its fields.
+    readonly property var fieldNames: ({
+        title: qsTr("Title"), date: qsTr("Release date"), description: qsTr("Description"), genre: qsTr("Genres"),
+        content_rating: qsTr("Content rating"), viewer_score: qsTr("Viewer score"), directors: qsTr("Directors"),
+        producers: qsTr("Producers"), cast: qsTr("Cast"), studio: qsTr("Production studios"), series: qsTr("Series"),
+        season: qsTr("Season"), episode: qsTr("Episode"), episode_id: qsTr("Episode ID"), network: qsTr("Network")
+    })
+    function fieldList(fields) {
+        return (fields || []).map(field => fieldNames[field] ?? field).join(", ")
+    }
+    property bool fullMetadata: false
+    // The libraries whose metadata isn't read, by id; every other library's is, including any added later.
+    // A list saved in MediaFlo's settings comes back as a list-like, or a string when it held one.
+    readonly property var metadataSkipped: !saved.metadataSkipped ? []
+        : typeof saved.metadataSkipped === "string" ? [saved.metadataSkipped] : Array.from(saved.metadataSkipped)
+    // The libraries whose metadata is read, or null for all of them.
+    readonly property var metadataLibraries: metadataSkipped.length === 0 ? null
+        : libraries.map(entry => entry.id).filter(id => metadataSkipped.indexOf(id) < 0)
+    function readsMetadata(id) {
+        return metadataSkipped.indexOf(id) < 0
+    }
+    function metadataFor(title) {
+        return metadataOn && !!title && readsMetadata(title.library)
+    }
+    // For each library: its titles, how many have had their metadata read, and how much of MediaFlo's fields is there.
+    readonly property var libraryMetadata: {
+        const found = {}
+        for (const title of titles) {
+            const entry = found[title.library] ?? (found[title.library] = { titles: 0, read: 0, filled: 0 })
+            entry.titles += 1
+            if (title.metadata) {
+                entry.read += 1
+                entry.filled += 100 - title.metadata.percent
+            }
+        }
+        return found
+    }
+    // Choose whether a library's metadata is read; one just chosen is read straight away.
+    function setLibraryMetadata(id, on) {
+        const all = libraries.map(entry => entry.id)
+        const skipped = metadataSkipped.filter(entry => entry !== id && all.indexOf(entry) >= 0)
+        if (!on)
+            skipped.push(id)
+        save({ metadataSkipped: skipped })
+        if (on)
+            Qt.callLater(readMetadata, false, id)
+    }
+    // Across the titles whose metadata was read, how much of MediaFlo's fields is there, or -1 before it's read.
+    readonly property int metadataFilled: {
+        if (!metadataOn)
+            return -1
+        const read = titles.filter(title => !!title.metadata && metadataFor(title))
+        return read.length ? Math.round(read.reduce((sum, title) => sum + 100 - title.metadata.percent, 0) / read.length) : -1
+    }
     readonly property bool wide: width >= 760
 
     // The saved library, as stacks.py wrote it.
@@ -38,6 +104,7 @@ Rectangle {
     property var cache: ({ bytes: -1, files: 0 })
     property bool confirmClear: false
     property bool wasScanning: false
+    property string ranAction: ""
 
     readonly property var titles: library.titles || []
     readonly property var libraries: library.libraries || []
@@ -93,13 +160,13 @@ Rectangle {
     readonly property var issueNames: ({
         duplicate: qsTr("Episode there twice"), quality: qsTr("In more than one quality"), gap: qsTr("Missing episodes"), season: qsTr("In another season's folder"),
         unnumbered: qsTr("No season and episode"), copies: qsTr("More than one copy"), year: qsTr("Year differs from its folder"),
-        loose: qsTr("Not in a folder of its own")
+        loose: qsTr("Not in a folder of its own"), metadata: qsTr("Missing metadata")
     })
 
     // Copies of a title in another quality, such as a 4K beside a 1080p, count as a problem unless that's turned off.
     readonly property bool flagQualities: saved.flagQualities !== false
     function issuesOf(title) {
-        const issues = title?.issues || []
+        const issues = (title?.issues || []).filter(issue => issue.kind !== "metadata" || metadataFor(title))
         return flagQualities ? issues : issues.filter(issue => issue.kind !== "quality")
     }
 
@@ -178,13 +245,26 @@ Rectangle {
     // Every video a title has, or just those with problems.
     function titleFiles(title, problemsOnly) {
         if (problemsOnly)
-            return issuesOf(title).map(issue => issue.path).filter(path => path !== title.folder || title.kind === "movie")
+            return issuesFiles(issuesOf(title), title)
         if (title.kind === "movie")
             return (title.files || []).filter(file => !file.extra).map(file => file.path)
         const paths = []
         for (const season of title.seasons || [])
             for (const episode of season.episodes || [])
                 paths.push(episode.path)
+        return paths
+    }
+
+    // The files problems are about: a show's metadata problem names each episode missing fields.
+    function issuesFiles(issues, title) {
+        const paths = []
+        for (const issue of issues) {
+            if (issue.kind === "gap")
+                continue
+            for (const path of issue.paths || [issue.path])
+                if (path && (path !== title?.folder || title?.kind === "movie"))
+                    paths.push(path)
+        }
         return paths
     }
 
@@ -234,8 +314,33 @@ Rectangle {
         if (!supported || scanning)
             return
         wasScanning = true
+        ranAction = "scan"
+        fullMetadata = !!full
         host.runAction("scan", { folders: saved.folders || [], useSaveLocation: saved.useSaveLocation !== false,
                                  embedded: saved.embedded !== false, full: !!full, mediaFolder: saved.mediaFolder || "" })
+    }
+
+    // Read the tags and .nfo files after a file scan, when that's on.
+    // Read the tags and .nfo files of the libraries chosen for it, or of just `only`.
+    function readMetadata(full, only) {
+        if (!supported || scanning || !metadataOn)
+            return
+        const chosen = only ? [only] : metadataLibraries
+        if (chosen !== null && chosen.length === 0)
+            return
+        wasScanning = true
+        ranAction = "metadata"
+        const options = { mode: metadataMode, full: !!full }
+        if (chosen !== null)
+            options.libraries = chosen
+        host.runAction("metadata", options)
+    }
+
+    // The first time Stacks opens, or later in its settings.
+    function chooseMetadata(mode) {
+        save({ metadata: mode })
+        if (mode !== "off")
+            Qt.callLater(readMetadata, false)
     }
 
     function clearCache() {
@@ -250,8 +355,17 @@ Rectangle {
         wasScanning = false
         load()
         loadCache()
+        let stopped = false
+        try {
+            stopped = JSON.parse(action.text || "{}").stopped === true
+        } catch (error) {
+            stopped = false
+        }
         if (!action.ok && typeof host.showMessage === "function")
             host.showMessage(action.text || qsTr("The scan stopped."))
+        // The posters are up; the metadata follows.
+        else if (ranAction === "scan" && !stopped && metadataOn)
+            Qt.callLater(readMetadata, fullMetadata)
     }
 
     Component.onCompleted: {
@@ -554,7 +668,7 @@ Rectangle {
                     spacing: 8
                     StatusPill {
                         level: "info"
-                        label: qsTr("Scanning")
+                        label: root.readingMetadata ? qsTr("Reading metadata") : qsTr("Scanning")
                     }
                     Text {
                         objectName: "stacksProgressText"
@@ -579,6 +693,53 @@ Rectangle {
                     value: Math.max(0, root.action.progress)
                     indeterminate: root.action.progress <= 0
                     Accessible.name: qsTr("Scan progress")
+                }
+            }
+        }
+
+        // The first time Stacks opens: whether to read metadata after the file scan.
+        Rectangle {
+            objectName: "metadataChoice"
+            Layout.fillWidth: true
+            Layout.leftMargin: 16
+            Layout.rightMargin: 16
+            Layout.topMargin: 12
+            visible: root.supported && root.metadataMode === "" && !root.showSettings && root.openKey === ""
+            implicitHeight: choiceColumn.implicitHeight + 28
+            radius: 12 * theme.corner
+            color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.07)
+            border.color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.35)
+            ColumnLayout {
+                id: choiceColumn
+                anchors { fill: parent; margins: 14 }
+                spacing: 8
+                Text {
+                    text: qsTr("Read each video's metadata too?")
+                    color: theme.text
+                    font.pixelSize: 15
+                    font.weight: Font.DemiBold
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: qsTr("After the file scan, Stacks can read the tags inside each video and its .nfo files, show what they say, and flag titles missing fields MediaFlo fills in, with how much is missing. The first time takes a while over a network; after that, only changed files are read. You can change this, and choose which libraries, in settings.")
+                    color: theme.muted
+                    font.pixelSize: 12
+                    wrapMode: Text.WordWrap
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Repeater {
+                        model: root.metadataModes
+                        delegate: ActionButton {
+                            required property var modelData
+                            required property int index
+                            objectName: "metadataChoice_" + modelData.value
+                            text: modelData.value === "off" ? qsTr("Not now") : modelData.label
+                            primary: index === 0
+                            onClicked: root.chooseMetadata(modelData.value)
+                        }
+                    }
                 }
             }
         }
@@ -782,6 +943,86 @@ Rectangle {
                     Hint {
                         Layout.fillWidth: true
                         text: qsTr("Such as a 4K and a 1080p copy, told apart by labels like 2160p, 4K, 1080p, 720p, or SD in their names. Turn this off if you keep versions on purpose; true duplicates are still flagged.")
+                    }
+                    Labeled {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 4
+                        label: qsTr("After the file scan, read metadata from")
+                        FormSelect {
+                            objectName: "metadataMode"
+                            Layout.fillWidth: true
+                            textRole: "label"
+                            valueRole: "value"
+                            model: root.metadataModes
+                            currentIndex: Math.max(0, model.findIndex(option => option.value === (root.metadataMode || "off")))
+                            Accessible.name: qsTr("After the file scan, read metadata from")
+                            onActivated: root.chooseMetadata(currentValue)
+                        }
+                    }
+                    GroupHeading {
+                        Layout.topMargin: 6
+                        visible: root.metadataOn && root.libraries.length > 0
+                        text: qsTr("Libraries to read metadata for")
+                    }
+                    // One row for each library: whether its metadata is read, how much is there, and reading it now.
+                    Repeater {
+                        model: root.metadataOn ? root.libraries : []
+                        delegate: RowLayout {
+                            id: metadataRow
+                            required property var modelData
+                            required property int index
+                            readonly property var stats: root.libraryMetadata[modelData.id] ?? ({ titles: 0, read: 0, filled: 0 })
+                            readonly property bool chosen: root.readsMetadata(modelData.id)
+                            objectName: "metadataLibrary_" + index
+                            Layout.fillWidth: true
+                            spacing: 12
+                            FormSwitch {
+                                objectName: "metadataLibrarySwitch_" + metadataRow.index
+                                Layout.fillWidth: true
+                                text: metadataRow.modelData.source && metadataRow.modelData.source !== "Stacks"
+                                    ? qsTr("%1 · %2").arg(metadataRow.modelData.name).arg(metadataRow.modelData.source) : metadataRow.modelData.name
+                                checked: metadataRow.chosen
+                                enabled: (metadataRow.modelData.paths || []).length > 0
+                                onToggled: root.setLibraryMetadata(metadataRow.modelData.id, checked)
+                            }
+                            Text {
+                                Layout.preferredWidth: 90
+                                text: root.count(metadataRow.stats.titles, qsTr("%1 title"), qsTr("%1 titles"))
+                                color: theme.muted
+                                font.pixelSize: 12
+                                horizontalAlignment: Text.AlignRight
+                            }
+                            Text {
+                                objectName: "metadataLibraryStatus_" + metadataRow.index
+                                Layout.preferredWidth: 190
+                                text: !metadataRow.chosen ? qsTr("Not read")
+                                    : metadataRow.stats.read === 0 ? qsTr("Not read yet")
+                                    : qsTr("%1% of MediaFlo's fields filled").arg(Math.round(metadataRow.stats.filled / metadataRow.stats.read))
+                                color: metadataRow.chosen && metadataRow.stats.read > 0 ? theme.text : theme.muted
+                                font.pixelSize: 12
+                                elide: Text.ElideRight
+                            }
+                            ActionButton {
+                                objectName: "readLibraryMetadata_" + metadataRow.index
+                                text: qsTr("Read now")
+                                iconName: "refresh"
+                                enabled: metadataRow.chosen && !root.scanning && metadataRow.stats.titles > 0
+                                tip: qsTr("Read the metadata of %1 now").arg(metadataRow.modelData.name)
+                                onClicked: root.readMetadata(false, metadataRow.modelData.id)
+                            }
+                        }
+                    }
+                    ActionButton {
+                        objectName: "readAllMetadata"
+                        visible: root.metadataOn && root.libraries.length > 1
+                        text: qsTr("Read the chosen libraries now")
+                        iconName: "refresh"
+                        enabled: !root.scanning && (root.metadataLibraries === null || root.metadataLibraries.length > 0)
+                        onClicked: root.readMetadata(false)
+                    }
+                    Hint {
+                        Layout.fillWidth: true
+                        text: qsTr("Titles missing any of the fields MediaFlo fills in from TMDB are flagged, with how much is missing: for movies, title, release date, description, genres, content rating, viewer score, directors, producers, cast, and studios; episodes also have their series, season, episode, and network.")
                     }
                     FormSwitch {
                         objectName: "embeddedArt"
@@ -1225,12 +1466,12 @@ Rectangle {
                             visible: problemRow.modelData.issue.kind !== "gap"
                             iconName: "export"
                             tip: qsTr("Send this file to MediaFlo's queue to fix")
-                            onClicked: root.sendToMediaFlo([problemRow.modelData.issue.path])
+                            onClicked: root.sendToMediaFlo(root.issuesFiles([problemRow.modelData.issue], problemRow.modelData.title))
                         }
                         ActionButton {
                             iconName: "folder"
                             tip: qsTr("Open its folder")
-                            onClicked: root.openFolder(problemRow.modelData.issue.kind === "gap" ? problemRow.modelData.issue.path
+                            onClicked: root.openFolder(problemRow.modelData.issue.kind === "gap" || !!problemRow.modelData.issue.paths ? problemRow.modelData.issue.path
                                 : problemRow.modelData.issue.path.replace(/[\\/][^\\/]*$/, ""))
                         }
                     }
@@ -1436,6 +1677,107 @@ Rectangle {
                     }
                 }
 
+                // What the tags and .nfo files say, and which of MediaFlo's fields they lack.
+                Rectangle {
+                    id: metaCard
+                    objectName: "detailMetadata"
+                    Layout.fillWidth: true
+                    readonly property var metadata: detail.title.metadata ?? null
+                    readonly property var details: metadata?.details ?? ({})
+                    readonly property var shown: ["genre", "date", "content_rating", "viewer_score", "network", "directors", "cast", "studio"]
+                        .filter(field => !!details[field] && !(field === "date" && detail.title.kind === "show"))
+                    visible: root.metadataFor(detail.title) && metadata !== null
+                    implicitHeight: metadataColumn.implicitHeight + 28
+                    radius: 12 * theme.corner
+                    color: theme.panel
+                    border.color: theme.border
+                    ColumnLayout {
+                        id: metadataColumn
+                        anchors { fill: parent; margins: 14 }
+                        spacing: 8
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+                            GroupHeading { text: qsTr("Metadata") }
+                            StatusPill {
+                                objectName: "metadataPercent"
+                                level: (metaCard.metadata?.percent ?? 0) === 0 ? "good" : "warning"
+                                label: (metaCard.metadata?.percent ?? 0) === 0 ? qsTr("All of MediaFlo's fields")
+                                    : qsTr("%1% of fields missing").arg(metaCard.metadata?.percent ?? 0)
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: {
+                                    const sources = metaCard.metadata?.sources ?? []
+                                    return sources.length === 0 ? qsTr("Nothing found in the tags or .nfo files")
+                                        : sources.length === 2 ? qsTr("From the tags inside the files and the .nfo files")
+                                        : sources[0] === "nfo" ? qsTr("From the .nfo files") : qsTr("From the tags inside the files")
+                                }
+                                color: theme.muted
+                                font.pixelSize: 12
+                                elide: Text.ElideRight
+                            }
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            visible: detail.title.kind === "movie" && !!metaCard.details.description
+                            text: metaCard.details.description || ""
+                            color: theme.text
+                            font.pixelSize: 13
+                            wrapMode: Text.WordWrap
+                            lineHeight: 1.15
+                        }
+                        GridLayout {
+                            Layout.fillWidth: true
+                            columns: 2
+                            columnSpacing: 14
+                            rowSpacing: 4
+                            Repeater {
+                                model: metaCard.shown
+                                delegate: Text {
+                                    required property var modelData
+                                    required property int index
+                                    Layout.row: index
+                                    Layout.column: 0
+                                    Layout.alignment: Qt.AlignTop
+                                    text: root.fieldNames[modelData]
+                                    color: theme.muted
+                                    font.pixelSize: 12
+                                }
+                            }
+                            Repeater {
+                                model: metaCard.shown
+                                delegate: Text {
+                                    required property var modelData
+                                    required property int index
+                                    Layout.row: index
+                                    Layout.column: 1
+                                    Layout.fillWidth: true
+                                    text: String(detail.title.metadata?.details?.[modelData] ?? "")
+                                    color: theme.text
+                                    font.pixelSize: 12
+                                    wrapMode: Text.WordWrap
+                                    maximumLineCount: modelData === "cast" ? 3 : 2
+                                    elide: Text.ElideRight
+                                }
+                            }
+                        }
+                        Text {
+                            objectName: "metadataMissing"
+                            Layout.fillWidth: true
+                            visible: (metaCard.metadata?.missing ?? []).length > 0
+                            text: detail.title.kind === "show"
+                                ? qsTr("%1 of %2 episodes are missing fields: %3").arg(metaCard.metadata?.lacking ?? 0).arg(metaCard.metadata?.episodes ?? 0)
+                                    .arg((metaCard.metadata?.missing ?? []).map(field => qsTr("%1 (%2)").arg(root.fieldNames[field] ?? field)
+                                        .arg(metaCard.metadata.counts[field])).join(", "))
+                                : qsTr("Missing: %1").arg(root.fieldList(metaCard.metadata?.missing))
+                            color: theme.orange
+                            font.pixelSize: 12
+                            wrapMode: Text.WordWrap
+                        }
+                    }
+                }
+
                 // A show's seasons, each with its poster and its episodes as numbered chips.
                 Repeater {
                     model: detail.title.kind === "show" ? detail.title.seasons || [] : []
@@ -1518,11 +1860,24 @@ Rectangle {
                                                 font.strikeout: chip.modelData.state === "missing"
                                                 font.features: { "tnum": 1 }
                                             }
+                                            // Missing some of MediaFlo's fields.
+                                            readonly property var lacks: root.metadataFor(detail.title) ? (modelData.metadata?.missing ?? []) : []
+                                            Rectangle {
+                                                objectName: "chipMetadata"
+                                                visible: chip.lacks.length > 0
+                                                anchors { top: parent.top; right: parent.right; margins: 3 }
+                                                width: 6
+                                                height: 6
+                                                radius: 3
+                                                color: theme.orange
+                                            }
                                             HoverHandler { id: chipHover }
                                             ToolTip.visible: chipHover.hovered
                                             ToolTip.delay: 300
                                             ToolTip.text: chip.modelData.state === "missing" ? qsTr("Episode %1 isn't here").arg(chip.modelData.number)
-                                                : (chip.modelData.name || "") + "\n" + root.bytes(chip.modelData.size)
+                                                : (chip.modelData.metadata?.values?.title ? chip.modelData.metadata.values.title + "\n" : "")
+                                                  + (chip.modelData.name || "") + "\n" + root.bytes(chip.modelData.size)
+                                                  + (chip.lacks.length ? "\n" + qsTr("Missing: %1").arg(root.fieldList(chip.lacks)) : "")
                                                   + ((chip.modelData.qualities || []).length > 1 ? "\n" + qsTr("Here in %1").arg(chip.modelData.qualities.join(", ")) : "")
                                                   + (chip.modelData.state === "twice" ? "\n" + qsTr("There's another copy of this episode.") : "")
                                         }
@@ -1632,6 +1987,16 @@ Rectangle {
                                     }
                                 }
                                 StatusPill {
+                                    objectName: "fileMetadata"
+                                    readonly property var lacks: root.metadataFor(detail.title) && !fileRow.modelData.extra ? (fileRow.modelData.metadata?.missing ?? []) : []
+                                    visible: lacks.length > 0
+                                    level: "warning"
+                                    label: qsTr("%1% of fields missing").arg(Math.round(100 * lacks.length / Math.max(1, fileRow.modelData.metadata?.fields ?? 1)))
+                                    ToolTip.visible: fileMetadataHover.hovered
+                                    ToolTip.text: qsTr("Missing: %1").arg(root.fieldList(lacks))
+                                    HoverHandler { id: fileMetadataHover }
+                                }
+                                StatusPill {
                                     visible: fileRow.modelData.extra || fileRow.index > 0 && (!fileRow.modelData.otherQuality || root.flagQualities)
                                     level: fileRow.modelData.extra ? "muted" : "warning"
                                     label: fileRow.modelData.extra ? qsTr("Extra") : fileRow.modelData.otherQuality ? qsTr("Another quality") : qsTr("Another copy")
@@ -1673,7 +2038,8 @@ Rectangle {
                     text: [root.count(root.titles.filter(title => title.kind === "show").length, qsTr("%1 show"), qsTr("%1 shows")),
                            root.count(root.titles.filter(title => title.kind === "movie").length, qsTr("%1 movie"), qsTr("%1 movies")),
                            root.count(root.libraries.length, qsTr("%1 library"), qsTr("%1 libraries")),
-                           root.library.scanned ? qsTr("scanned %1").arg(root.whenText(root.library.scanned)) : ""]
+                           root.library.scanned ? qsTr("scanned %1").arg(root.whenText(root.library.scanned)) : "",
+                           root.metadataFilled >= 0 ? qsTr("%1% of MediaFlo's fields filled").arg(root.metadataFilled) : ""]
                         .filter(value => value).join("  ·  ")
                     color: theme.muted
                     font.pixelSize: 12
@@ -1685,7 +2051,7 @@ Rectangle {
                     text: qsTr("Send all to MediaFlo")
                     iconName: "export"
                     tip: qsTr("Add every file with a problem, in the libraries and collections shown, to MediaFlo's queue")
-                    onClicked: root.sendToMediaFlo(root.problems.filter(row => row.issue.kind !== "gap").map(row => row.issue.path))
+                    onClicked: root.sendToMediaFlo([].concat(...root.problems.map(row => root.issuesFiles([row.issue], row.title))))
                 }
             }
         }

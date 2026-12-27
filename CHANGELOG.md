@@ -2,6 +2,19 @@
 
 Stacks releases, newest first.
 
+## 0.1.2
+
+- **Metadata.** After the file scan, Stacks can read the tags inside each video, its .nfo files, or both, and show
+  what they say on the title's page: description, genres, rating, directors, cast, studios, and network. The first
+  time Stacks opens, it asks which; settings change it later. The posters show once the file scan is done, and the
+  metadata follows. Later reads take only videos and .nfo files that changed.
+- **What's missing.** Titles missing any of the fields MediaFlo fills in from TMDB are flagged in Needs a look as
+  Missing metadata, with the fields and the share missing: one row for a movie, and one for a show's episodes, which
+  sends just the episodes lacking fields to MediaFlo. Episode chips get an orange dot, and the status bar shows how
+  much of MediaFlo's fields is filled across the library.
+- **Choose the libraries.** A table in settings lists each library with a switch, its titles, and how much of
+  MediaFlo's fields it has, with **Read now** for one library and **Read the chosen libraries now** for all of them.
+
 ## 0.1.1
 
 - **No more freezing with large libraries.** Filtering by library or collection, searching, switching tabs, and

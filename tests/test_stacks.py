@@ -207,6 +207,87 @@ class ScanTests(unittest.TestCase):
         self.assertIsNone(stacks.on_this_computer("/volume1/video/Music", str(self.root)))
         self.assertIsNone(stacks.on_this_computer("/volume1/video/Movies", ""))
 
+    def test_tags_are_read_as_mediaflo_writes_them(self):
+        # FFprobe's answers for an MP4 and an MKV MediaFlo tagged with every field.
+        for name in ("ffprobe-mp4.json", "ffprobe-mkv.json"):
+            answer = SimpleNamespace(stdout=(HERE / "tests/fixtures" / name).read_text(encoding="utf-8"))
+            with patch("stacks.subprocess.run", return_value=answer):
+                values = stacks.tags_of("video", "ffprobe")
+            self.assertEqual(stacks.missing_fields(values, "show"), ([], 15), name)
+            self.assertEqual((values["content_rating"], values["cast"], values["studio"], values["series"]),
+                             ("TV-14", "Nathan Fillion, Gina Torres", "Mutant Enemy", "Firefly"), name)
+        self.assertEqual(stacks.tags_of("video", ""), {})
+
+    def test_nfo_files_are_read_as_mediaflo_and_kodi_write_them(self):
+        show = self.root / "TV/Harbor Lights (2019)"
+        (show / "tvshow.nfo").write_text("<tvshow><title>Harbor Lights</title><genre>Drama</genre><studio>BBC</studio>"
+                                         "<mpaa>TV-MA</mpaa><actor><name>Ann Lee</name></actor></tvshow>", encoding="utf-8")
+        episode = show / "Season 01/Harbor Lights - S01E01.mkv"
+        episode.with_suffix(".nfo").write_text(
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<episodedetails><title>Pilot</title><showtitle>Harbor Lights</showtitle>'
+            "<season>1</season><episode>1</episode><aired>2019-03-01</aired><plot>It begins.</plot><director>Kim Park</director>"
+            '<ratings><rating name="viewer" max="10" default="true"><value>7.9</value></rating></ratings></episodedetails>', encoding="utf-8")
+        found = stacks.read_one(str(episode), "show", str(show), "nfo", "")
+        self.assertEqual(found["sources"], ["nfo"])
+        self.assertEqual({key: found["values"][key] for key in ("title", "series", "date", "viewer_score", "genre", "network", "cast")},
+                         {"title": "Pilot", "series": "Harbor Lights", "date": "2019-03-01", "viewer_score": "7.9", "genre": "Drama",
+                          "network": "BBC", "cast": "Ann Lee"})
+        self.assertEqual(stacks.missing_fields(found["values"], "show")[0], ["producers"])
+        (show / "broken.nfo").write_text("<movie><title>", encoding="utf-8")
+        self.assertEqual(stacks.nfo_of(show / "broken.nfo"), {})
+
+    def test_metadata_is_read_after_the_scan_and_what_lacks_mediaflos_fields_is_flagged(self):
+        stacks.action("scan", {}, self.host)
+        arrival = self.root / "Movies/Arrival (2016)/Arrival (2016).mkv"
+        arrival.with_suffix(".nfo").write_text(
+            "<movie><title>Arrival</title><premiered>2016-11-11</premiered><plot>Linguists meet visitors.</plot><genre>Drama</genre>"
+            "<genre>Sci-Fi</genre><mpaa>PG-13</mpaa><rating>7.6</rating><director>Denis Villeneuve</director><producer>Shawn Levy</producer>"
+            "<actor><name>Amy Adams</name></actor><studio>Lava Bear</studio></movie>", encoding="utf-8")
+        dune = self.root / "Movies/Kids/Dune (2021)/Dune (2021).mp4"
+        dune.with_suffix(".nfo").write_text("<movie><title>Dune</title><year>2021</year></movie>", encoding="utf-8")
+        result = json.loads(stacks.action("metadata", {"mode": "nfo"}, self.host))
+        self.assertGreater(result["problems"], 11)
+        arrival_title = self.title("Arrival")
+        self.assertEqual((arrival_title["metadata"]["percent"], arrival_title["metadata"]["details"]["genre"]), (0, "Drama, Sci-Fi"))
+        self.assertNotIn("metadata", {issue["kind"] for issue in arrival_title["issues"]})
+        dune_issue = next(issue for issue in self.title("Dune")["issues"] if issue["kind"] == "metadata")
+        self.assertEqual((dune_issue["percent"], dune_issue["path"]), (80, str(dune)))
+        self.assertTrue(dune_issue["details"].startswith("8 of 10 fields missing (80%): Description, Genres"))
+        harbor = next(issue for issue in self.title("Harbor Lights")["issues"] if issue["kind"] == "metadata")
+        self.assertEqual((harbor["percent"], len(harbor["paths"]), harbor["details"]),
+                         (100, 5, "None of its 5 episodes has any of MediaFlo's fields."))
+        # The shelf keeps how much is missing, not what was read.
+        shelf = next(title for title in self.library()["titles"] if title["title"] == "Dune")
+        self.assertEqual(shelf["metadata"], {"percent": 80, "missing": 8})
+        # Read again, only changed .nfo files are read.
+        read = []
+        real = stacks.read_one
+        with patch("stacks.read_one", lambda *args: read.append(args[0]) or real(*args)):
+            stacks.action("metadata", {"mode": "nfo"}, self.host)
+            self.assertEqual(read, [])
+            time.sleep(0.02)
+            dune.with_suffix(".nfo").write_text("<movie><title>Dune</title><year>2021</year><plot>Spice.</plot></movie>", encoding="utf-8")
+            stacks.action("metadata", {"mode": "nfo"}, self.host)
+            self.assertEqual(read, [str(dune)])
+        self.assertEqual(self.title("Dune")["metadata"]["percent"], 70)
+        # A file scan afterwards keeps what was read for the titles it reuses.
+        stacks.action("scan", {}, self.host)
+        self.assertEqual(self.title("Dune")["metadata"]["percent"], 70)
+
+    def test_metadata_can_be_read_for_some_libraries(self):
+        stacks.action("scan", {}, self.host)
+        films, shows = [library["id"] for library in self.library()["libraries"]]
+        stacks.action("metadata", {"mode": "nfo", "libraries": [films]}, self.host)
+        self.assertIn("metadata", self.title("Dune"))
+        self.assertNotIn("metadata", self.title("Harbor Lights"))
+        stacks.action("metadata", {"mode": "nfo", "libraries": [shows]}, self.host)
+        # Reading the shows left what was read for the films.
+        self.assertIn("metadata", self.title("Dune"))
+        self.assertIn("metadata", self.title("Harbor Lights"))
+        saved = json.loads(stacks.meta_file(self.host).read_text(encoding="utf-8"))
+        self.assertIn(str(self.root / "Movies/Kids/Dune (2021)/Dune (2021).mp4"), saved)
+        self.assertIn(str(self.root / "TV/Harbor Lights (2019)/Season 01/Harbor Lights - S01E01.mkv"), saved)
+
     def test_without_a_server_the_save_location_and_added_folders_are_read(self):
         self.host.libraries = lambda: {"saveLocation": str(self.root / "Movies"), "collections": [],
                                        "server": {"kind": "", "name": "", "error": "", "libraries": []}}
@@ -343,6 +424,62 @@ class WindowTests(unittest.TestCase):
         missing = [item.property("text") for item in walk(self.root_item) if item.objectName() == "libraryMissing" and item.isVisible()]
         self.assertEqual(missing, ["Plex keeps this library in /volume1/video/Anime, which this computer can't open. Mount it here, "
                                    "or choose where the media server's folders are below."])
+
+    def test_the_first_open_asks_about_metadata_which_follows_the_file_scan(self):
+        (self.root / "Movies/Kids/Dune (2021)/Dune (2021).nfo").write_text("<movie><title>Dune</title><year>2021</year></movie>", encoding="utf-8")
+        self.wait_for_scan()
+        self.assertTrue(self.item("metadataChoice").isVisible())
+        self.item("metadataChoice_nfo").clicked.emit()
+        self.wait_for_scan()
+        self.wait_for_scan()
+        self.assertEqual(self.evaluate("root.saved.metadata"), "nfo")
+        self.assertFalse(self.item("metadataChoice").isVisible())
+        rows = [row for row in self.evaluate("root.problems") if row["issue"]["kind"] == "metadata"]
+        self.assertEqual(sorted(row["title"]["title"] for row in rows), ["Arrival", "Bluey", "Dune", "Harbor Lights", "Lantern Bay"])
+        self.assertIn("% of MediaFlo's fields filled", self.item("stacksSummary").property("text"))
+        key = self.evaluate("root.titles.find(title => title.title === 'Dune').key")
+        self.evaluate(f"root.openKey = {key!r}")
+        QTest.qWait(50)
+        self.assertTrue(self.item("detailMetadata").isVisible())
+        self.assertEqual(self.item("metadataPercent").property("label"), "80% of fields missing")
+        self.assertTrue(self.item("metadataMissing").property("text").startswith("Missing: Description, Genres"))
+        # Turned off, nothing about metadata shows, and the next scan reads none.
+        self.evaluate("root.openKey = ''; root.chooseMetadata('off')")
+        QTest.qWait(30)
+        self.assertFalse(any(row["issue"]["kind"] == "metadata" for row in self.evaluate("root.problems")))
+        self.assertNotIn("fields filled", self.item("stacksSummary").property("text"))
+
+    def test_the_libraries_metadata_is_read_for_are_chosen_in_a_table(self):
+        self.wait_for_scan()
+        self.evaluate("root.save({ metadata: 'nfo', metadataSkipped: root.libraries.map(entry => entry.id) })")
+        self.evaluate("root.showSettings = true")
+        QTest.qWait(50)
+        self.assertEqual(self.item("metadataLibraryStatus_0").property("text"), "Not read")
+        # Choosing Films reads just its metadata.
+        switch = self.item("metadataLibrarySwitch_0")
+        switch.setProperty("checked", True)
+        switch.toggled.emit()
+        self.wait_for_scan()
+        films = self.evaluate("root.libraries[0].id")
+        self.assertEqual((self.evaluate("root.metadataLibraries"), self.evaluate("root.metadataSkipped.length")), ([films], 1))
+        self.assertEqual(sorted(row["title"]["title"] for row in self.evaluate("root.problems") if row["issue"]["kind"] == "metadata"),
+                         ["Arrival", "Dune", "Lantern Bay"])
+        self.assertTrue(self.item("metadataLibraryStatus_0").property("text").endswith("% of MediaFlo's fields filled"))
+        self.assertFalse(self.item("readLibraryMetadata_1").property("enabled"))
+        # With both chosen, it's every library again, including any added later.
+        switch = self.item("metadataLibrarySwitch_1")
+        switch.setProperty("checked", True)
+        switch.toggled.emit()
+        self.wait_for_scan()
+        self.assertIsNone(self.evaluate("root.metadataLibraries"))
+        self.assertIn("Harbor Lights", [row["title"]["title"] for row in self.evaluate("root.problems") if row["issue"]["kind"] == "metadata"])
+        # Turned off for Films, its titles aren't flagged, and what was read stays for when it's back on.
+        switch = self.item("metadataLibrarySwitch_0")
+        switch.setProperty("checked", False)
+        switch.toggled.emit()
+        QTest.qWait(30)
+        self.assertNotIn("Dune", [row["title"]["title"] for row in self.evaluate("root.problems") if row["issue"]["kind"] == "metadata"])
+        self.assertTrue(self.evaluate("root.titles.find(title => title.title === 'Dune').metadata !== undefined"))
 
     def test_the_cache_shows_its_size_and_clears(self):
         self.wait_for_scan()

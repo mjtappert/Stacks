@@ -9,17 +9,23 @@ MKV files when a title has none beside it; nothing is changed.
     query("library", {}, host)                                                 the saved library, as JSON, without
                                                                                each title's seasons and files
     query("title", {"key"}, host)                                              one title, with its seasons and files
+    action("metadata", {"mode", "full", "libraries"}, host)                   then reads each video's tags and .nfo
+                                                                               files, and what MediaFlo's fields lack,
+                                                                               in the libraries listed (all without)
     query("cache", {}, host) / query("clearCache", {}, host)                   how big the cache is / empty it
 """
 
+import concurrent.futures
 import hashlib
 import json
 import os
+import plistlib
 import re
 import shutil
 import subprocess
 import threading
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 VERSION = 1
@@ -46,6 +52,25 @@ ISSUES = {"duplicate": "Episode there twice", "quality": "In more than one quali
           "loose": "Not in a folder of its own"}
 # Thumbnail widths, in pixels.
 WIDTHS = {"poster": 360, "backdrop": 1280, "season": 240, "thumb": 400, "logo": 480}
+
+# The fields MediaFlo fills in from TMDB, its default source, in the order its Metadata tab shows them, and their
+# names there. A movie has the first ten; an episode has all of them.
+MOVIE_FIELDS = ("title", "date", "description", "genre", "content_rating", "viewer_score", "directors", "producers", "cast", "studio")
+EPISODE_FIELDS = ("title", "series", "season", "episode", "episode_id", "date", "description", "genre", "network", "content_rating",
+                  "viewer_score", "directors", "producers", "cast", "studio")
+FIELD_NAMES = {"title": "Title", "date": "Release date", "description": "Description", "genre": "Genres", "content_rating": "Content rating",
+               "viewer_score": "Viewer score", "directors": "Directors", "producers": "Producers", "cast": "Cast",
+               "studio": "Production studios", "series": "Series", "season": "Season", "episode": "Episode", "episode_id": "Episode ID",
+               "network": "Network"}
+# Tags as FFprobe names them in MKV files (as MediaFlo writes them) and MP4 files, upper-cased.
+TAGS = {"TITLE": "title", "DATE_RELEASED": "date", "DATE": "date", "DESCRIPTION": "description", "SYNOPSIS": "description",
+        "SUMMARY": "description", "GENRE": "genre", "LAW_RATING": "content_rating", "VIEWER_SCORE": "viewer_score",
+        "VIEWERRATING": "viewer_score", "SHOW": "series", "SEASON_NUMBER": "season", "EPISODE_SORT": "episode",
+        "EPISODE_ID": "episode_id", "NETWORK": "network", "DIRECTOR": "directors", "PRODUCER": "producers", "ACTOR": "cast",
+        "PRODUCTION_STUDIO": "studio"}
+# What a show's tvshow.nfo can give each of its episodes.
+SHOW_NFO_FIELDS = ("series", "genre", "network", "content_rating", "studio", "cast")
+METADATA_MODES = ("tags", "nfo", "both")
 
 _lock = threading.Lock()
 # MediaFlo's host.tr() for the scan running now: messages in MediaFlo's language, from locale/<language>.po.
@@ -525,6 +550,8 @@ def slim(title):
     """A title as the poster wall and Needs a look show it: without its seasons, episodes, and files, which only its
     own page needs. They make up most of a large library, and the window reads the whole shelf at once."""
     entry = {key: value for key, value in title.items() if key not in ("seasons", "files", "signature", "backdrop", "logo")}
+    if title.get("metadata"):
+        entry["metadata"] = {"percent": title["metadata"]["percent"], "missing": len(title["metadata"]["missing"])}
     if title.get("kind") == "show":
         entry["seasonCount"] = sum(1 for season in title.get("seasons") or [] if season.get("number", 0) > 0)
     return entry
@@ -610,6 +637,10 @@ def scan(host, options):
                             number / max(1, len(candidates)))
                 started = time.monotonic()
             entry = read_show(folder, art) if kind == "show" else read_movie(root if loose else folder, art, loose)
+            if old is not None and old.get("metadata"):
+                # What was read for its files stays until the metadata is read again, after this scan.
+                read = {video["path"]: video["metadata"] for video in videos_of(old) if video.get("metadata")}
+                attach(entry, {path: read[path] for path in read if any(video["path"] == path for video in videos_of(entry))})
         entry = {**entry, "key": key, "signature": mark, "library": library["id"], "collection": collection,
                  "sort": sort_title(entry["title"])}
         titles.append(entry)
@@ -623,6 +654,271 @@ def scan(host, options):
     return data
 
 
+def tags_of(path, ffprobe):
+    """MediaFlo's fields from the tags inside a video, as FFprobe reads them. {} when it can't be read."""
+    if not ffprobe:
+        return {}
+    try:
+        done = subprocess.run([ffprobe, "-v", "error", "-show_entries", "format_tags", "-of", "json", str(path)],
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        tags = (json.loads(done.stdout or "{}").get("format") or {}).get("tags") or {}
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return {}
+    values = {}
+    for key, value in tags.items():
+        value, upper = str(value).strip(), key.upper()
+        if not value:
+            continue
+        if upper == "ITUNEXTC":
+            # us-tv|TV-14|500|
+            parts = value.split("|")
+            if len(parts) > 1 and parts[1].strip():
+                values.setdefault("content_rating", parts[1].strip())
+        elif upper == "ITUNMOVI":
+            try:
+                movie = plistlib.loads(value.encode("utf-8"))
+            except Exception:
+                continue
+            for field in ("directors", "producers", "cast"):
+                names = [entry.get("name", "") for entry in movie.get(field) or [] if isinstance(entry, dict) and entry.get("name")]
+                if names:
+                    values.setdefault(field, ", ".join(names))
+            if isinstance(movie.get("studio"), str) and movie["studio"].strip():
+                values.setdefault("studio", movie["studio"].strip())
+        elif upper in TAGS:
+            values.setdefault(TAGS[upper], value)
+    return values
+
+
+def nfo_of(path):
+    """MediaFlo's fields from a Kodi .nfo file, as MediaFlo, Kodi, Plex, and Jellyfin write them. {} when it can't be read."""
+    try:
+        if path.stat().st_size > 2_000_000:
+            return {}
+        root = ET.parse(path).getroot()
+    except (OSError, ET.ParseError):
+        return {}
+
+    def texts(tag):
+        return [element.text.strip() for element in root.iter(tag) if element.text and element.text.strip()]
+
+    def first(*tags):
+        for tag in tags:
+            found = root.find(tag)
+            if found is not None and found.text and found.text.strip():
+                return found.text.strip()
+        return ""
+
+    values = {"title": first("title"), "date": first("premiered", "aired", "year"), "description": first("plot", "outline"),
+              "genre": ", ".join(texts("genre")), "content_rating": first("mpaa", "certification"),
+              "directors": ", ".join(texts("director")), "producers": ", ".join(texts("producer")),
+              "cast": ", ".join(name for actor in root.iter("actor") for name in [actor.findtext("name", "").strip()] if name),
+              "studio": ", ".join(texts("studio"))}
+    score = root.find("ratings/rating[@default='true']/value")
+    score = score if score is not None else root.find("ratings/rating/value")
+    values["viewer_score"] = score.text.strip() if score is not None and score.text else first("rating")
+    if root.tag == "episodedetails":
+        values.update(series=first("showtitle"), season=first("season"), episode=first("episode"))
+        # MediaFlo writes an episode's network as its studio when it has no studios.
+        values["network"] = values["studio"]
+    elif root.tag == "tvshow":
+        values = {"series": values["title"], "genre": values["genre"], "network": values["studio"], "studio": values["studio"],
+                  "content_rating": values["content_rating"], "cast": values["cast"], "description": values["description"]}
+    return {key: value for key, value in values.items() if value}
+
+
+def nfo_files(video, kind, show_folder=None):
+    """The .nfo files that can describe `video`: its own, movie.nfo beside a movie, and its show's tvshow.nfo."""
+    video = Path(video)
+    own = [video.with_suffix(".nfo")] + ([video.parent / "movie.nfo"] if kind == "movie" else [])
+    show = [Path(show_folder) / "tvshow.nfo"] if kind == "show" and show_folder else []
+    return own, show
+
+
+def stamp(path):
+    try:
+        found = os.stat(path)
+        return [found.st_size, found.st_mtime_ns]
+    except OSError:
+        return None
+
+
+def read_one(video, kind, show_folder, mode, ffprobe):
+    """{"values", "sources"} for one video: the tags inside it and its .nfo files, tags first."""
+    values, sources = {}, []
+    if mode in ("tags", "both"):
+        found = tags_of(video, ffprobe)
+        if found:
+            values.update(found)
+            sources.append("tags")
+    if mode in ("nfo", "both"):
+        own, show = nfo_files(video, kind, show_folder)
+        for path in own:
+            found = nfo_of(path) if path.is_file() else {}
+            if found:
+                for key, value in found.items():
+                    values.setdefault(key, value)
+                sources.append("nfo")
+                break
+        for path in show:
+            found = nfo_of(path) if path.is_file() else {}
+            for key in SHOW_NFO_FIELDS:
+                if found.get(key):
+                    values.setdefault(key, found[key])
+    return {"values": values, "sources": sources}
+
+
+def missing_fields(values, kind):
+    fields = EPISODE_FIELDS if kind == "show" else MOVIE_FIELDS
+    have = {key for key, value in values.items() if value}
+    # An episode's ID is SxxEyy, so an episode whose season and episode are known has it.
+    if kind == "show" and {"season", "episode"} <= have:
+        have.add("episode_id")
+    return [field for field in fields if field not in have], len(fields)
+
+
+def percent(part, whole):
+    return round(100 * part / whole) if whole else 0
+
+
+def field_names(fields):
+    return ", ".join(tr(FIELD_NAMES[field]) for field in fields)
+
+
+def meta_file(host):
+    return Path(host.data_folder) / "metadata.json"
+
+
+def read_metadata(host, options):
+    """Read the tags and .nfo files of every movie and episode in the saved library, or in the libraries whose ids
+    `options["libraries"]` lists, reusing what was read for files and .nfo files that haven't changed, and note what
+    MediaFlo's fields lack. Titles in other libraries keep what they had. Returns the library, or None when stopped
+    or there is none."""
+    mode = options.get("mode") or "both"
+    if mode not in METADATA_MODES:
+        return None
+    _tr[0] = host.tr if hasattr(host, "tr") else (lambda text, count=None: text)
+    data = load(host)
+    if not data.get("titles"):
+        return None
+    try:
+        saved = json.loads(meta_file(host).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        saved = {}
+    known = {} if options.get("full") else saved
+    ffprobe = host.tool("ffprobe") if hasattr(host, "tool") and mode in ("tags", "both") else ""
+    chosen = options.get("libraries")
+    chosen = None if chosen is None else {str(library) for library in chosen}
+    titles = [title for title in data["titles"] if chosen is None or title.get("library") in chosen]
+    jobs = []
+    for title in titles:
+        if title["kind"] == "movie":
+            jobs += [(file["path"], "movie", None) for file in title.get("files", []) if not file.get("extra")]
+        else:
+            jobs += [(episode["path"], "show", title["folder"]) for season in title.get("seasons", []) for episode in season.get("episodes", [])]
+    host.report(tr("Reading metadata…"), 0.0)
+    results, todo = {}, []
+    for path, kind, show_folder in jobs:
+        own, show = nfo_files(path, kind, show_folder)
+        mark = [mode, stamp(path)] + [stamp(nfo) for nfo in own + show]
+        old = known.get(path)
+        if old is not None and old.get("mark") == mark:
+            results[path] = old
+        else:
+            todo.append((path, kind, show_folder, mark))
+    started, done = time.monotonic(), 0
+    # A few at a time: over a network each video waits mostly on its first bytes, and FFprobe runs on its own.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        waiting = {pool.submit(read_one, path, kind, show_folder, mode, ffprobe): (path, mark) for path, kind, show_folder, mark in todo}
+        for future in concurrent.futures.as_completed(waiting):
+            if host.cancelled.is_set():
+                for other in waiting:
+                    other.cancel()
+                return None
+            path, mark = waiting[future]
+            try:
+                results[path] = {**future.result(), "mark": mark}
+            except Exception:
+                results[path] = {"values": {}, "sources": [], "mark": mark}
+            done += 1
+            if time.monotonic() - started > 0.2:
+                host.report(tr("Reading metadata · {number} of {total}").format(number=done, total=len(todo)), done / max(1, len(todo)))
+                started = time.monotonic()
+    for title in titles:
+        attach(title, results)
+    with _lock:
+        # A file scan saved since this one began keeps its titles; what was read is used next time.
+        if load(host).get("scanned") == data.get("scanned"):
+            store(host, data)
+        # What was read for other libraries stays for when they are read again.
+        write(meta_file(host), {**(saved if chosen is not None else {}), **results})
+    host.report(tr("Done"), 1.0)
+    return data
+
+
+def videos_of(title):
+    """A movie's copies, without extras, or a show's episodes."""
+    if title["kind"] == "movie":
+        return [file for file in title.get("files", []) if not file.get("extra")]
+    return [episode for season in title.get("seasons", []) for episode in season.get("episodes", [])]
+
+
+def attach(title, results):
+    """Put what was read on a title's files and episodes, a summary on the title, and a problem when MediaFlo's fields
+    aren't all there."""
+    title["issues"] = [issue for issue in title.get("issues", []) if issue["kind"] != "metadata"]
+    kind = title["kind"]
+    videos = videos_of(title)
+    lacking, total_missing, total_fields = [], 0, 0
+    for video in videos:
+        found = results.get(video["path"]) or {"values": {}, "sources": []}
+        missing, fields = missing_fields(found["values"], kind)
+        video["metadata"] = {"values": found["values"], "sources": found["sources"], "missing": missing, "fields": fields}
+        total_missing += len(missing)
+        total_fields += fields
+        if missing:
+            lacking.append(video)
+    if not videos:
+        title.pop("metadata", None)
+        return
+    if kind == "movie":
+        main = videos[0]["metadata"]
+        details = dict(main["values"])
+        title["metadata"] = {"missing": main["missing"], "fields": main["fields"], "percent": percent(len(main["missing"]), main["fields"]),
+                             "sources": main["sources"], "details": details}
+        if main["missing"]:
+            title["issues"].append({"kind": "metadata", "path": videos[0]["path"], "percent": title["metadata"]["percent"],
+                                    "details": tr("None of MediaFlo's {total} fields are there.").format(total=main["fields"])
+                                    if len(main["missing"]) == main["fields"] else
+                                    tr("{count} of {total} fields missing ({percent}%): {names}").format(
+                                        count=len(main["missing"]), total=main["fields"], percent=title["metadata"]["percent"],
+                                        names=field_names(main["missing"]))})
+        return
+    # A show: what its episodes share, from the first that has each, and how much of every episode is missing.
+    details = {}
+    for video in videos:
+        for key in ("series", "genre", "network", "content_rating", "studio", "cast"):
+            if video["metadata"]["values"].get(key) and key not in details:
+                details[key] = video["metadata"]["values"][key]
+    counts = {}
+    for video in lacking:
+        for field in video["metadata"]["missing"]:
+            counts[field] = counts.get(field, 0) + 1
+    title["metadata"] = {"missing": sorted(counts, key=lambda field: EPISODE_FIELDS.index(field)), "fields": len(EPISODE_FIELDS),
+                         "percent": percent(total_missing, total_fields), "lacking": len(lacking), "episodes": len(videos),
+                         "counts": counts, "details": details,
+                         "sources": sorted({source for video in videos for source in video["metadata"]["sources"]})}
+    if lacking:
+        title["issues"].append({"kind": "metadata", "path": title["folder"], "paths": [video["path"] for video in lacking],
+                                "percent": title["metadata"]["percent"],
+                                "details": tr("None of its {total} episodes has any of MediaFlo's fields.").format(total=len(videos))
+                                if total_missing == total_fields else
+                                tr("{count} of {total} episodes are missing fields ({percent}% of all their fields): {names}").format(
+                                    count=len(lacking), total=len(videos), percent=title["metadata"]["percent"],
+                                    names=field_names(title["metadata"]["missing"]))})
+
+
 def summary(data):
     shows = sum(1 for title in data["titles"] if title["kind"] == "show")
     movies = len(data["titles"]) - shows
@@ -631,11 +927,12 @@ def summary(data):
 
 
 def action(name, options, host):
-    if name != "scan":
+    if name not in ("scan", "metadata"):
         raise ValueError(f"Stacks has no action {name}.")
-    host.activity(host.tr("Scanning your library") if hasattr(host, "tr") else "Scanning your library", 0)
+    words = "Scanning your library" if name == "scan" else "Reading metadata"
+    host.activity(host.tr(words) if hasattr(host, "tr") else words, 0)
     try:
-        data = scan(host, options or {})
+        data = scan(host, options or {}) if name == "scan" else read_metadata(host, options or {})
     finally:
         host.activity("")
     if data is None:
@@ -679,7 +976,7 @@ def query(name, options, host):
     if name == "clearCache":
         with _lock:
             shutil.rmtree(Path(host.data_folder) / "art", ignore_errors=True)
-            for path in (cache_file(host), shelf_file(host)):
+            for path in (cache_file(host), shelf_file(host), meta_file(host)):
                 try:
                     path.unlink()
                 except OSError:

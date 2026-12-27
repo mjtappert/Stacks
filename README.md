@@ -2,7 +2,7 @@
 
 **Your whole library, on the shelf.**
 
-Version **0.1.1** · **Beta**.
+Version **0.1.2** · **Beta**.
 
 ![Stacks showing a library's movies as posters](docs/screenshots/movies-light.png)
 
@@ -19,7 +19,7 @@ units.
 ## Install
 
 In MediaFlo, open **Settings → Plugins → Install a plugin** and enter `mjtappert/Stacks`, or install
-`Stacks-0.1.1.zip` from the latest [release](https://github.com/mjtappert/Stacks/releases).
+`Stacks-0.1.2.zip` from the latest [release](https://github.com/mjtappert/Stacks/releases).
 
 ## Libraries
 
@@ -70,11 +70,41 @@ Each row can be sent to MediaFlo's queue or opened in its folder. **Send all to 
 ## Scanning
 
 The first scan reads every folder; a progress bar shows how far it has got, and **Stop** keeps the last scan as it
-was. Stacks reads only names, folders, and artwork files, so it is quick, and it keeps what it found, so it opens at
+was. The file scan reads only names, folders, and artwork files, so it is quick, and it keeps what it found, so it opens at
 once next time. **Scan again** (F5) reads only the folders that changed. In settings, Stacks can scan again on its own
 when it opens and the last scan is a day old.
 
 ![Stacks scanning a library](docs/screenshots/scanning-light.png)
+
+## Metadata
+
+After the file scan, Stacks can read each video's metadata: the tags inside MP4 and MKV files, its .nfo files
+(`<video>.nfo`, `movie.nfo`, and a show's `tvshow.nfo`), or both. The first time Stacks opens, it asks which, and
+**After the file scan, read metadata from** in its settings changes it later. The posters show as soon as the file
+scan is done; the metadata follows, with its own progress.
+
+**Libraries to read metadata for**, under that setting, lists each library with a switch, its number of titles, and
+how much of MediaFlo's fields it has. Turn a library off to leave its metadata unread and its titles unflagged; turn it
+back on and it's read straight away. **Read now** beside a library reads just that one, and **Read the chosen
+libraries now** reads them all. Libraries added later are read unless you turn them off. The first read takes a while over a network; after that,
+only videos and .nfo files that changed are read again.
+
+![Stacks asking whether to read metadata the first time it opens](docs/screenshots/first-open-light.png)
+
+A title's page shows what the metadata says, such as its description, genres, rating, directors, cast, and studios,
+and how much of MediaFlo's fields is missing. Stacks checks the fields MediaFlo fills in from TMDB, its default
+source:
+
+- **Movies:** title, release date, description, genres, content rating, viewer score, directors, producers, cast, and
+  production studios.
+- **Episodes:** the same, plus series, season, episode, episode ID, and network.
+
+A title missing any of them is listed in **Needs a look** as **Missing metadata**, with the fields and the share
+missing. For a show, one row covers its episodes, says how many lack fields, and sends just those to MediaFlo. Episodes
+missing fields have an orange dot on their chip, and their tooltip names the fields. The status bar shows how much of
+MediaFlo's fields is filled across the library.
+
+![A show's page in Stacks with its metadata and the fields its episodes lack](docs/screenshots/metadata-light.png)
 
 ## Cache
 
@@ -106,6 +136,7 @@ Each screenshot is in [docs/screenshots](docs/screenshots) in light and dark.
 | ![Shows](docs/screenshots/shows-light.png) | ![Shows](docs/screenshots/shows-dark.png) |
 | ![Movies](docs/screenshots/movies-light.png) | ![Movies](docs/screenshots/movies-dark.png) |
 | ![Needs a look](docs/screenshots/needs-a-look-light.png) | ![Needs a look](docs/screenshots/needs-a-look-dark.png) |
+| ![Metadata](docs/screenshots/metadata-light.png) | ![Metadata](docs/screenshots/metadata-dark.png) |
 | ![Empty](docs/screenshots/empty-light.png) | ![Empty](docs/screenshots/empty-dark.png) |
 
 ## Development
