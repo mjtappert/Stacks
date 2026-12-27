@@ -513,3 +513,157 @@ msgstr "Si cet ordinateur accède aux bibliothèques ailleurs, par exemple un pa
 
 msgid "Where the media server keeps them"
 msgstr "Là où le serveur multimédia les range"
+
+msgid "%1 (%2)"
+msgstr "%1 (%2)"
+
+msgid "%1 of %2 episodes are missing fields: %3"
+msgstr "%1 épisodes sur %2 n’ont pas tous les champs : %3"
+
+msgid "%1% of MediaFlo's fields filled"
+msgstr "%1 % des champs de MediaFlo remplis"
+
+msgid "%1% of fields missing"
+msgstr "%1 % des champs manquent"
+
+
+msgid "After the file scan, read metadata from"
+msgstr "Après l’analyse des fichiers, lire les métadonnées depuis"
+
+msgid "All of MediaFlo's fields"
+msgstr "Tous les champs de MediaFlo"
+
+msgid "Cast"
+msgstr "Distribution"
+
+msgid "Content rating"
+msgstr "Classification"
+
+msgid "Description"
+msgstr "Description"
+
+msgid "Directors"
+msgstr "Réalisation"
+
+msgid "Don't read metadata"
+msgstr "Ne pas lire les métadonnées"
+
+msgid "Episode"
+msgstr "Épisode"
+
+msgid "Episode ID"
+msgstr "ID d’épisode"
+
+msgid "From the .nfo files"
+msgstr "Depuis les fichiers .nfo"
+
+msgid "From the tags inside the files"
+msgstr "Depuis les balises des fichiers"
+
+msgid "From the tags inside the files and the .nfo files"
+msgstr "Depuis les balises des fichiers et les fichiers .nfo"
+
+msgid "Genres"
+msgstr "Genres"
+
+msgid "Metadata"
+msgstr "Métadonnées"
+
+msgid "Missing metadata"
+msgstr "Métadonnées manquantes"
+
+msgid "Missing: %1"
+msgstr "Manque : %1"
+
+msgid "Network"
+msgstr "Chaîne"
+
+msgid "None of MediaFlo's {total} fields are there."
+msgstr "Aucun des {total} champs de MediaFlo n’est présent."
+
+msgid "None of its {total} episodes has any of MediaFlo's fields."
+msgstr "Aucun de ses {total} épisodes n’a de champ de MediaFlo."
+
+msgid "Not now"
+msgstr "Pas maintenant"
+
+msgid "Nothing found in the tags or .nfo files"
+msgstr "Rien trouvé dans les balises ni les fichiers .nfo"
+
+msgid "Only .nfo files"
+msgstr "Seulement les fichiers .nfo"
+
+msgid "Only tags inside the files"
+msgstr "Seulement les balises des fichiers"
+
+msgid "Producers"
+msgstr "Production"
+
+msgid "Production studios"
+msgstr "Studios de production"
+
+msgid "Read each video's metadata too?"
+msgstr "Lire aussi les métadonnées de chaque vidéo ?"
+
+msgid "Reading metadata"
+msgstr "Lecture des métadonnées"
+
+msgid "Reading metadata · {number} of {total}"
+msgstr "Lecture des métadonnées · {number} sur {total}"
+
+msgid "Reading metadata…"
+msgstr "Lecture des métadonnées…"
+
+msgid "Release date"
+msgstr "Date de sortie"
+
+msgid "Season"
+msgstr "Saison"
+
+msgid "Series"
+msgstr "Série"
+
+msgid "Tags inside the files and .nfo files"
+msgstr "Balises des fichiers et fichiers .nfo"
+
+msgid "Title"
+msgstr "Titre"
+
+msgid "Titles missing any of the fields MediaFlo fills in from TMDB are flagged, with how much is missing: for movies, title, release date, description, genres, content rating, viewer score, directors, producers, cast, and studios; episodes also have their series, season, episode, and network."
+msgstr "Les titres auxquels manque l’un des champs que MediaFlo remplit depuis TMDB sont signalés, avec la part qui manque : pour les films, titre, date de sortie, description, genres, classification, note du public, réalisation, production, distribution et studios ; les épisodes ont aussi leur série, saison, épisode et chaîne."
+
+msgid "Viewer score"
+msgstr "Note du public"
+
+msgid "{count} of {total} episodes are missing fields ({percent}% of all their fields): {names}"
+msgstr "{count} épisodes sur {total} n’ont pas tous les champs ({percent} % de l’ensemble de leurs champs) : {names}"
+
+msgid "{count} of {total} fields missing ({percent}%): {names}"
+msgstr "{count} champs sur {total} manquent ({percent} %) : {names}"
+
+msgid "%1 title"
+msgstr "%1 titre"
+
+msgid "%1 titles"
+msgstr "%1 titres"
+
+msgid "After the file scan, Stacks can read the tags inside each video and its .nfo files, show what they say, and flag titles missing fields MediaFlo fills in, with how much is missing. The first time takes a while over a network; after that, only changed files are read. You can change this, and choose which libraries, in settings."
+msgstr "Après l’analyse des fichiers, Stacks peut lire les balises de chaque vidéo et ses fichiers .nfo, afficher ce qu’ils contiennent, et signaler les titres auxquels manquent des champs que MediaFlo remplit, avec la part qui manque. La première fois prend du temps sur un réseau ; ensuite, seuls les fichiers modifiés sont relus. Vous pourrez changer cela, et choisir les bibliothèques, dans les réglages."
+
+msgid "Libraries to read metadata for"
+msgstr "Bibliothèques dont lire les métadonnées"
+
+msgid "Not read"
+msgstr "Non lue"
+
+msgid "Not read yet"
+msgstr "Pas encore lue"
+
+msgid "Read now"
+msgstr "Lire maintenant"
+
+msgid "Read the chosen libraries now"
+msgstr "Lire maintenant les bibliothèques choisies"
+
+msgid "Read the metadata of %1 now"
+msgstr "Lire maintenant les métadonnées de %1"
