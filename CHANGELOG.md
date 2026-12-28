@@ -2,6 +2,11 @@
 
 Stacks releases, newest first.
 
+## 0.2.6
+
+- **Posters and title pages in MediaFlo Remote.** With MediaFlo 1.19.7 or later on both ends, Movies and Shows show as poster tiles in MediaFlo Remote, with each title's quality and how much metadata it has, and tapping one opens its page: the backdrop, what needs a look, its metadata, its video and audio, and its files or seasons, with buttons to send it to MediaFlo's queue. Long lists come in pages of 500.
+- **RC and REMOTE in the header.** The badge beside the name now says RC, for release candidate, where it said BETA, and a REMOTE badge shows that it works with MediaFlo Remote, on your other computers and in the phone app.
+
 ## 0.2.5
 
 - **MediaFlo Remote.** Stacks can be seen and controlled from MediaFlo Remote, on another computer or in the phone
