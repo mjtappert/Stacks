@@ -936,8 +936,9 @@ Rectangle {
                     Text {
                         text: "Stacks"
                         color: theme.text
-                        font.pixelSize: 20
-                        font.weight: Font.DemiBold
+                        // The plugin's name as TME and MediaFlo show theirs: bold, a size below MediaFlo's own title.
+                        font.pixelSize: 22
+                        font.weight: Font.Bold
                     }
                     Rectangle {
                         implicitWidth: betaText.implicitWidth + 12

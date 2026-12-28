@@ -5,7 +5,7 @@
   "icon": "video",
   "logo": "logo.svg",
   "symbol": "symbol.svg",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "mediaflo": "1.19.5",
   "entry": "Stacks.qml",
   "worker": "stacks.py",

@@ -2,6 +2,10 @@
 
 Stacks releases, newest first.
 
+## 0.2.4
+
+- The plugin's name in its window is bold and the same size as in TME, as MediaFlo shows its own title.
+
 ## 0.2.3
 
 - **Filters fit the window.** In a standard or small window the filters no longer run off the right edge: the
