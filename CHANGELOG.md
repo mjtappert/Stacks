@@ -2,6 +2,15 @@
 
 Stacks releases, newest first.
 
+## 0.2.5
+
+- **MediaFlo Remote.** Stacks can be seen and controlled from MediaFlo Remote, on another computer or in the phone
+  app, when **Let them control plugins too** is on in MediaFlo's Settings → Remote access. It lists what needs a
+  look, or your movies or shows, with their quality and how much metadata they have, filtered by library,
+  collection, or a search. From there you can scan again, read metadata and details, back up the library, change
+  the main settings, and send the selected files, or all those shown, to MediaFlo's queue. The window on the
+  computer itself is left as it was. The list shows up to 500 rows, so filter or search to reach the rest.
+
 ## 0.2.4
 
 - The plugin's name in its window is bold and the same size as in TME, as MediaFlo shows its own title.
