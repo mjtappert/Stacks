@@ -896,11 +896,13 @@ class WindowTests(unittest.TestCase):
         self.assertTrue(all(item["level"] == "warning" for item in panel["items"]))
         self.assertEqual(self.dialog.remote_request({"setting": "view", "value": "movies"})[0], True)
         self.pump(0.05)
-        titles = [item["title"] for item in self.dialog.remote_panel["items"]]
-        self.assertEqual(titles, ["Arrival (2016)", "Dune (2021)", "Lantern Bay (2011)"])
+        # As posters (MediaFlo 1.19.7) the year is on the tile's second line; as rows it follows the title.
+        name = lambda item: item["title"].split(" (")[0]
+        titles = [name(item) for item in self.dialog.remote_panel["items"]]
+        self.assertEqual(titles, ["Arrival", "Dune", "Lantern Bay"])
         self.dialog.remote_request({"setting": "search", "value": "dune"})
         self.pump(0.05)
-        self.assertEqual([item["title"] for item in self.dialog.remote_panel["items"]], ["Dune (2021)"])
+        self.assertEqual([name(item) for item in self.dialog.remote_panel["items"]], ["Dune"])
         # The window on this computer is left as it was.
         self.assertEqual((self.evaluate("root.page"), self.evaluate("root.search")), (0, ""))
         self.assertFalse(self.dialog.remote_request({"setting": "view", "value": "nonsense"})[0])
@@ -922,6 +924,46 @@ class WindowTests(unittest.TestCase):
         self.assertTrue(self.dialog.remote_request({"setting": "flagParts", "value": False})[0])
         self.pump(0.05)
         self.assertFalse(self.evaluate("root.flagParts"))
+
+    def test_mediaflo_remote_shows_posters_and_a_page_for_each_title(self):
+        panel = self.remote()
+        if not self.dialog.state.get("remoteRich"):
+            self.skipTest("this MediaFlo can't show posters remotely")
+        poster(self.root / "Movies/Arrival (2016)/poster.jpg")
+        self.evaluate("root.scan(true)")
+        self.wait_for_scan()
+        self.assertEqual(panel["layout"], "list")
+        self.dialog.remote_request({"setting": "view", "value": "movies"})
+        self.pump(0.05)
+        panel = self.dialog.remote_panel
+        self.assertEqual(panel["layout"], "posters")
+        arrival = next(item for item in panel["items"] if item["title"] == "Arrival")
+        self.assertTrue(arrival["opens"])
+        self.assertTrue(arrival["image"])
+        self.assertNotIn("/", arrival["image"])
+        ok, message = self.dialog.remote_request({"details": arrival["id"]})
+        self.assertTrue(ok, message)
+        self.pump(0.05)
+        details = self.dialog.remote_panel["details"]
+        self.assertEqual((details["id"], details["title"]), (arrival["id"], "Arrival (2016)"))
+        self.assertIn("Files", [section["heading"] for section in details["sections"]])
+        self.assertIn("Needs a look", [section["heading"] for section in details["sections"]])
+        self.assertEqual([action["key"] for action in details["actions"]], ["sendTitle", "sendProblems", "openFolder"])
+        ok, message = self.dialog.remote_request({"action": "sendTitle", "items": [details["id"]]})
+        self.assertTrue(ok, message)
+        self.assertIn(str(self.root / "Movies/Arrival (2016)/Arrival (2016).mkv"), self.added)
+        # A show's page lists its seasons.
+        self.dialog.remote_request({"setting": "view", "value": "shows"})
+        self.pump(0.05)
+        harbor = next(item for item in self.dialog.remote_panel["items"] if item["title"] == "Harbor Lights")
+        self.assertTrue(self.dialog.remote_request({"details": harbor["id"]})[0])
+        self.pump(0.05)
+        seasons = next(section for section in self.dialog.remote_panel["details"]["sections"] if section["heading"] == "Seasons")
+        self.assertEqual([row["title"] for row in seasons["rows"]], ["Season 1", "Season 2"])
+        # Needs a look stays a list.
+        self.dialog.remote_request({"setting": "view", "value": "problems"})
+        self.pump(0.05)
+        self.assertEqual(self.dialog.remote_panel["layout"], "list")
 
     def test_artwork_on_windows_is_found_by_address(self):
         self.assertEqual(self.evaluate("root.fileUrl('V:\\\\movies\\\\General\\\\Heat (1995)\\\\poster.jpg')"),

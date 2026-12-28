@@ -473,6 +473,101 @@ Rectangle {
     property string remoteCollection: "*"
     property string remoteSearch: ""
     property int handledRemote: 0
+    // MediaFlo 1.19.7: posters, and a page for the title opened there.
+    readonly property bool remoteRich: remoteControl && job.remoteRich === true
+    readonly property bool remotePosters: remoteRich && remoteView !== "problems"
+    property int remotePage: 1
+    property string remoteOpen: ""
+    property var remoteTitle: null
+    readonly property int remotePages: Math.max(1, Math.ceil(remoteRows.length / 500))
+    onRemoteViewChanged: remotePage = 1
+    onRemoteSearchChanged: remotePage = 1
+    onRemoteLibraryChanged: remotePage = 1
+    onRemoteCollectionChanged: remotePage = 1
+    // The opened title in full, read again when its page is asked for, so it's current.
+    function openRemoteTitle(key) {
+        remoteOpen = key
+        let found = null
+        try {
+            found = JSON.parse(host.queryAction("title", { key: key }) || "null")
+        } catch (error) {
+            found = null
+        }
+        remoteTitle = found
+        return found !== null
+    }
+    function factsSection(heading, facts) {
+        const shown = facts.filter(fact => fact.value)
+        return shown.length ? { heading: heading, facts: shown.map(fact => ({ label: fact.label, value: String(fact.value),
+                                                                            badge: fact.badge || "", level: fact.badgeLevel || "muted" })) } : null
+    }
+    readonly property var remoteDetails: {
+        const title = remoteTitle
+        if (!remoteRich || !title || title.key !== remoteOpen)
+            return null
+        const shelf = titles.find(entry => entry.key === title.key) ?? title
+        const issues = issuesOf(title)
+        const quality = detailsOn && shelf.tech ? [qualityName((shelf.tech.resolutions || [])[0] || ""),
+            (shelf.tech.hdr || []).length ? (shelf.tech.hdr.indexOf("Dolby Vision") >= 0 ? qsTr("DV") : qsTr("HDR")) : ""].filter(value => value).join(" ") : ""
+        const badges = []
+        if (quality)
+            badges.push({ label: quality, level: "info" })
+        if (metadataFor(shelf) && shelf.metadata)
+            badges.push({ label: qsTr("%1% of MediaFlo's fields filled").arg(100 - shelf.metadata.percent),
+                          level: shelf.metadata.percent === 0 ? "good" : "warning" })
+        if (issues.length)
+            badges.push({ label: count(issues.length, qsTr("%1 to look at"), qsTr("%1 to look at")), level: "warning" })
+        const sections = []
+        if (issues.length)
+            sections.push({ heading: qsTr("Needs a look"),
+                            rows: issues.map((issue, index) => ({ id: "issue-" + index, title: issueNames[issue.kind] ?? issue.kind,
+                                                                  detail: issue.details || "", status: "", level: "warning" })) })
+        const details = metadataFor(title) ? (title.metadata?.details ?? {}) : {}
+        const facts = factsSection(qsTr("Metadata"), ["genre", "date", "content_rating", "viewer_score", "network", "directors", "cast", "studio"]
+            .filter(field => !(field === "date" && title.kind === "show")).map(field => ({ label: fieldNames[field], value: details[field] || "" })))
+        if (facts)
+            sections.push(facts)
+        if (title.kind === "movie") {
+            const files = (title.files || []).filter(file => !file.extra)
+            if (detailsOn && files.length && files[0].media)
+                sections.push(factsSection(qsTr("Video and audio"), fileFacts(files[0])))
+            sections.push({ heading: qsTr("Files"), rows: (title.files || []).map((file, index) => ({
+                id: "file-" + index, title: file.name, detail: [bytes(file.size), mediaLine(file)].filter(value => value).join(" · "),
+                status: file.extra ? qsTr("Extra") : file.part ? qsTr("Part %1").arg(file.part) : index > 0 ? (file.otherQuality ? qsTr("Another quality") : qsTr("Another copy")) : "",
+                level: index > 0 && !file.extra ? "warning" : "muted" })) })
+        } else {
+            const tech = detailsOn ? title.tech : null
+            if (tech)
+                sections.push(factsSection(qsTr("Video and audio, across its episodes"), [
+                    { label: qsTr("Resolution"), value: (tech.resolutions || []).map(value => qualityName(value)).join(", ") },
+                    { label: qsTr("Video"), value: (tech.videoCodecs || []).join(", ") },
+                    { label: qsTr("HDR"), value: (tech.hdr || []).join(", ") },
+                    { label: qsTr("Audio"), value: (tech.audioCodecs || []).join(", ") },
+                    { label: qsTr("Audio languages"), value: (tech.audioLanguages || []).join(", ") },
+                    { label: qsTr("Subtitles"), value: (tech.subtitleLanguages || []).join(", ") }]))
+            sections.push({ heading: qsTr("Seasons"), rows: (title.seasons || []).map(season => ({
+                id: "season-" + season.number, title: season.number === 0 ? qsTr("Specials") : qsTr("Season %1").arg(season.number),
+                detail: [count((season.episodes || []).length, qsTr("%1 episode"), qsTr("%1 episodes")), bytes(season.size)].join(" · "),
+                status: (season.missing || []).length ? count(season.missing.length, qsTr("%1 missing"), qsTr("%1 missing")) : "",
+                level: (season.missing || []).length ? "warning" : "muted" })) })
+        }
+        return {
+            id: title.key,
+            title: title.title + (title.year ? " (" + title.year + ")" : ""),
+            subtitle: [title.kind === "show" ? qsTr("Show") : qsTr("Movie"), libraryName(title.library), title.collection,
+                       title.kind === "show" ? subtitle(shelf).replace(/^\d{4} · /, "") : "", bytes(title.size)].filter(value => value).join(" · "),
+            image: title.poster || "", backdrop: title.backdrop || "",
+            text: metadataFor(title) ? (details.description || "") : "",
+            badges: badges,
+            sections: sections.filter(section => section !== null),
+            actions: [
+                { key: "sendTitle", label: qsTr("Send to MediaFlo"), primary: issues.length === 0 },
+                { key: "sendProblems", label: qsTr("Send the files with problems"), primary: issues.length > 0,
+                  enabled: issuesFiles(issues, title).length > 0 },
+                { key: "openFolder", label: qsTr("Open folder"), note: qsTr("Opens on the computer Stacks runs on.") }
+            ]
+        }
+    }
     function remoteMatches(title) {
         const words = remoteSearch.trim().toLowerCase()
         return (!remoteLibrary || title.library === remoteLibrary)
@@ -503,6 +598,14 @@ Rectangle {
         const tech = detailsOn && title.tech ? [qualityName((title.tech.resolutions || [])[0] || ""), (title.tech.hdr || []).length ? qsTr("HDR") : ""]
             .filter(value => value).join(" ") : ""
         const problems = issuesOf(title).length
+        const quality = detailsOn && title.tech ? [qualityName((title.tech.resolutions || [])[0] || ""),
+            (title.tech.hdr || []).length ? (title.tech.hdr.indexOf("Dolby Vision") >= 0 ? qsTr("DV") : qsTr("HDR")) : ""].filter(value => value).join(" ") : ""
+        if (remotePosters)
+            return { id: row.id, title: title.title, detail: [title.year, title.kind === "show" ? count(title.seasonCount ?? 0, qsTr("%1 season"), qsTr("%1 seasons")) : bytes(title.size)]
+                         .filter(value => value).join(" · "),
+                     status: problems ? count(problems, qsTr("%1 to look at"), qsTr("%1 to look at")) : "",
+                     level: problems ? "warning" : "muted", image: title.poster || "", badge: quality,
+                     percent: metadataFor(title) && title.metadata ? 100 - title.metadata.percent : undefined, opens: true }
         return { id: row.id, title: name,
                  detail: [subtitle(title), tech, metadataFor(title) && title.metadata ? qsTr("%1% of MediaFlo's fields filled").arg(100 - title.metadata.percent) : ""]
                      .filter(value => value).join(" · "),
@@ -522,8 +625,10 @@ Rectangle {
                    count(titles.filter(title => title.kind === "show").length, qsTr("%1 show"), qsTr("%1 shows")),
                    problems.length ? count(problems.length, qsTr("%1 to look at"), qsTr("%1 to look at")) : qsTr("All good"),
                    metadataFilled >= 0 ? qsTr("%1% of MediaFlo's fields filled").arg(metadataFilled) : "",
-                   shown.length > 500 ? qsTr("first 500 of %1 shown").arg(shown.length) : ""].filter(value => value).join(" · "),
-            items: shown.slice(0, 500).map(row => remoteRow(row)),
+                   shown.length > 500 ? qsTr("page %1 of %2, %3 in all").arg(remotePage).arg(remotePages).arg(shown.length) : ""].filter(value => value).join(" · "),
+            layout: remotePosters ? "posters" : "list",
+            details: remoteDetails,
+            items: shown.slice((remotePage - 1) * 500, remotePage * 500).map(row => remoteRow(row)),
             settings: [
                 { key: "view", type: "choice", label: qsTr("Show"), value: remoteView,
                   options: [{ value: "problems", label: qsTr("Needs a look") }, { value: "movies", label: qsTr("Movies") }, { value: "shows", label: qsTr("Shows") }] },
@@ -532,6 +637,8 @@ Rectangle {
                   options: [{ value: "*", label: qsTr("All collections") }, { value: "", label: qsTr("Not in a collection") }]
                       .concat(collections.map(name => ({ value: name, label: name }))) },
                 { key: "search", type: "text", label: qsTr("Search"), value: remoteSearch, placeholder: qsTr("Titles or years…") },
+                { key: "page", type: "number", label: qsTr("Page"), value: remotePage, minimum: 1, maximum: remotePages,
+                  suffix: qsTr("of %1").arg(remotePages), enabled: remotePages > 1 },
                 { key: "metadata", type: "choice", label: qsTr("After the file scan, read metadata from"), value: metadataMode || "off",
                   options: metadataModes.map(entry => ({ value: entry.value, label: entry.label })) },
                 { key: "mediaDetails", type: "switch", label: qsTr("Read video, audio, and subtitle details"), value: detailsOn },
@@ -581,8 +688,29 @@ Rectangle {
         const key = request.key
         let ok = true
         let message = ""
-        if (request.kind === "setting") {
-            if (key === "view")
+        if (request.kind === "details") {
+            ok = openRemoteTitle(String(request.value))
+            if (!ok)
+                message = qsTr("That title isn't on the shelf any more.")
+        } else if (key === "sendTitle" || key === "sendProblems" || key === "openFolder") {
+            const opened = openRemoteTitle(String((request.items || [])[0] || remoteOpen)) ? remoteTitle : null
+            if (!opened)
+                ok = false
+            else if (key === "openFolder") {
+                openFolder(opened.kind === "movie" && /\.[a-z0-9]{2,4}$/i.test(opened.folder || "")
+                           ? opened.folder.replace(/[\\/][^\\/]*$/, "") : opened.folder)
+                message = qsTr("Opened its folder on this computer.")
+            } else {
+                const paths = key === "sendTitle" ? titleFiles(opened, false) : issuesFiles(issuesOf(opened), opened)
+                const unique = paths.filter((path, index) => path && paths.indexOf(path) === index)
+                ok = unique.length > 0 && typeof host.addFiles === "function" && host.addFiles(unique)
+                message = ok ? count(unique.length, qsTr("Sent %1 file to MediaFlo's queue."), qsTr("Sent %1 files to MediaFlo's queue."))
+                             : qsTr("MediaFlo couldn't take the files now. Try again once it's done with what it's doing.")
+            }
+        } else if (request.kind === "setting") {
+            if (key === "page")
+                remotePage = Math.max(1, Math.min(remotePages, parseInt(request.value) || 1))
+            else if (key === "view")
                 remoteView = String(request.value)
             else if (key === "library")
                 remoteLibrary = String(request.value)
@@ -608,7 +736,8 @@ Rectangle {
             backUpNow()
             ok = wasScanning
         } else if (key === "send" || key === "sendShown") {
-            const rows = key === "send" ? remoteRows.filter(row => request.items.indexOf(row.id) >= 0) : remoteRows.slice(0, 500)
+            const rows = key === "send" ? remoteRows.filter(row => request.items.indexOf(row.id) >= 0)
+                : remoteRows.slice((remotePage - 1) * 500, remotePage * 500)
             const paths = [].concat(...rows.map(row => remoteFiles(row)))
             const unique = paths.filter((path, index) => path && paths.indexOf(path) === index)
             ok = unique.length > 0 && typeof host.addFiles === "function" && host.addFiles(unique)
@@ -1109,15 +1238,42 @@ Rectangle {
                         Text {
                             id: betaText
                             anchors.centerIn: parent
-                            text: qsTr("BETA")
+                            text: qsTr("RC")
                             color: theme.orange
                             font.pixelSize: 9
                             font.weight: Font.Bold
                             font.letterSpacing: 0.6
                         }
                         ToolTip.visible: betaMouse.containsMouse
-                        ToolTip.text: qsTr("Stacks is new. It only reads your library and never changes it.")
+                        ToolTip.text: qsTr("Stacks is a release candidate. It only reads your library and never changes it.")
                         MouseArea { id: betaMouse; anchors.fill: parent; hoverEnabled: true }
+                    }
+                    // Works with MediaFlo Remote, on the user's other computers and in the phone app.
+                    Rectangle {
+                        id: remoteBadge
+                        objectName: "remoteBadge"
+                        visible: typeof root.host?.setRemote === "function"
+                        implicitWidth: remoteText.implicitWidth + 12
+                        implicitHeight: 16
+                        width: implicitWidth
+                        height: implicitHeight
+                        radius: 4 * theme.corner
+                        color: Qt.rgba(theme.remote.r, theme.remote.g, theme.remote.b, 0.16)
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: qsTr("Works with MediaFlo Remote")
+                        Text {
+                            id: remoteText
+                            anchors.centerIn: parent
+                            text: qsTr("REMOTE")
+                            color: theme.remote
+                            font.pixelSize: 9
+                            font.weight: Font.Bold
+                            font.letterSpacing: 0.6
+                        }
+                        ToolTip.visible: remoteMouse.containsMouse
+                        ToolTip.delay: 300
+                        ToolTip.text: qsTr("Works with MediaFlo Remote: see and control %1 from your other computers and the MediaFlo Remote phone app. Turn it on in MediaFlo's Settings → Remote access.").arg("Stacks")
+                        MouseArea { id: remoteMouse; anchors.fill: parent; hoverEnabled: true }
                     }
                 }
                 Text {

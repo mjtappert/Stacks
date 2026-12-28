@@ -2,7 +2,7 @@
 
 **Your whole library, on the shelf.**
 
-Version **0.2.5** · **Beta**.
+Version **0.2.6** · **Release candidate**.
 
 > Stacks 0.2.0 and later keep the library in SQLite and need **MediaFlo 1.19.5 or later**. Update MediaFlo first, then
 > Stacks.
@@ -22,7 +22,7 @@ units, and the SQLite that keeps Stacks' library.
 ## Install
 
 In MediaFlo, open **Settings → Plugins → Install a plugin** and enter `mjtappert/Stacks`, or install
-`Stacks-0.2.5.zip` from the latest [release](https://github.com/mjtappert/Stacks/releases).
+`Stacks-0.2.6.zip` from the latest [release](https://github.com/mjtappert/Stacks/releases).
 
 ## Libraries
 
