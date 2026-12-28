@@ -2,7 +2,7 @@
 
 **Your whole library, on the shelf.**
 
-Version **0.2.4** · **Beta**.
+Version **0.2.5** · **Beta**.
 
 > Stacks 0.2.0 and later keep the library in SQLite and need **MediaFlo 1.19.5 or later**. Update MediaFlo first, then
 > Stacks.
@@ -22,7 +22,7 @@ units, and the SQLite that keeps Stacks' library.
 ## Install
 
 In MediaFlo, open **Settings → Plugins → Install a plugin** and enter `mjtappert/Stacks`, or install
-`Stacks-0.2.4.zip` from the latest [release](https://github.com/mjtappert/Stacks/releases).
+`Stacks-0.2.5.zip` from the latest [release](https://github.com/mjtappert/Stacks/releases).
 
 ## Libraries
 
@@ -166,6 +166,16 @@ touched.
 
 Stacks opens Large the first time and remembers the size you leave it at. Turn on **Stacks in the app launcher** in
 its settings to open it on its own, without the MediaFlo window; MediaFlo waits in the system tray meanwhile.
+
+## MediaFlo Remote
+
+With **Let them control plugins too** on in MediaFlo's **Settings → Remote access**, Stacks shows in
+[MediaFlo Remote](https://github.com/mjtappert/MediaFlo#mediaflo-remote), on another computer or in the phone app. It
+lists what needs a look, or your movies or shows, with their quality and how much of MediaFlo's fields they have,
+and **Show**, **Library**, **Collection**, and **Search** choose what's listed; up to 500 rows show at once. From there
+you can **Scan again**, **Read everything again**, **Read metadata and details now**, **Back up now**, change the main
+settings, and send the selected files, or all those shown, to MediaFlo's queue. Picking a view there leaves the window
+on the computer as it was. Posters and title pages show only in Stacks' own window.
 
 ## AutomationFlo
 

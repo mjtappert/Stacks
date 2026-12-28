@@ -465,6 +465,163 @@ Rectangle {
         return paths
     }
 
+    // MediaFlo Remote: Stacks as a panel on another computer or the phone app, with its own view and filters, so what
+    // is picked there doesn't change this window. Rows are text only, at most 500, so filters and search reach the rest.
+    readonly property bool remoteControl: !!host && job.remoteControl === true && typeof host.setRemote === "function"
+    property string remoteView: "problems"
+    property string remoteLibrary: ""
+    property string remoteCollection: "*"
+    property string remoteSearch: ""
+    property int handledRemote: 0
+    function remoteMatches(title) {
+        const words = remoteSearch.trim().toLowerCase()
+        return (!remoteLibrary || title.library === remoteLibrary)
+            && (remoteCollection === "*" || title.collection === remoteCollection)
+            && (!words || title.title.toLowerCase().indexOf(words) >= 0 || (title.year || "").indexOf(words) >= 0)
+    }
+    // What the remote panel lists: [{id, title (a title), issue (or null)}], before the 500-row cap.
+    readonly property var remoteRows: {
+        if (!remoteControl)
+            return []
+        const chosen = titles.filter(title => remoteMatches(title))
+        if (remoteView === "problems") {
+            const rows = []
+            for (const title of chosen)
+                for (const issue of issuesOf(title))
+                    rows.push({ id: title.key + "|" + issue.kind + "|" + (issue.path || "") + "|" + rows.length, title: title, issue: issue })
+            return rows
+        }
+        return sorted(chosen.filter(title => title.kind === (remoteView === "shows" ? "show" : "movie")))
+            .map(title => ({ id: title.key, title: title, issue: null }))
+    }
+    function remoteRow(row) {
+        const title = row.title
+        const name = title.title + (title.year ? " (" + title.year + ")" : "")
+        if (row.issue)
+            return { id: row.id, title: name, detail: row.issue.details || row.issue.path || "",
+                     status: issueNames[row.issue.kind] ?? row.issue.kind, level: "warning" }
+        const tech = detailsOn && title.tech ? [qualityName((title.tech.resolutions || [])[0] || ""), (title.tech.hdr || []).length ? qsTr("HDR") : ""]
+            .filter(value => value).join(" ") : ""
+        const problems = issuesOf(title).length
+        return { id: row.id, title: name,
+                 detail: [subtitle(title), tech, metadataFor(title) && title.metadata ? qsTr("%1% of MediaFlo's fields filled").arg(100 - title.metadata.percent) : ""]
+                     .filter(value => value).join(" · "),
+                 status: problems ? count(problems, qsTr("%1 to look at"), qsTr("%1 to look at")) : qsTr("All good"),
+                 level: problems ? "warning" : "good" }
+    }
+    readonly property var remoteDescription: {
+        if (!remoteControl)
+            return ({})
+        const shown = remoteRows
+        const busy = scanning
+        const all = [{ value: "", label: qsTr("All libraries") }].concat(libraries.filter(entry => (entry.paths || []).length > 0)
+            .map(entry => ({ value: entry.id, label: entry.source && entry.source !== "Stacks" ? qsTr("%1 · %2").arg(entry.name).arg(entry.source) : entry.name })))
+        return {
+            summary: !hasLibrary ? qsTr("Nothing on the shelf yet")
+                : [count(titles.filter(title => title.kind === "movie").length, qsTr("%1 movie"), qsTr("%1 movies")),
+                   count(titles.filter(title => title.kind === "show").length, qsTr("%1 show"), qsTr("%1 shows")),
+                   problems.length ? count(problems.length, qsTr("%1 to look at"), qsTr("%1 to look at")) : qsTr("All good"),
+                   metadataFilled >= 0 ? qsTr("%1% of MediaFlo's fields filled").arg(metadataFilled) : "",
+                   shown.length > 500 ? qsTr("first 500 of %1 shown").arg(shown.length) : ""].filter(value => value).join(" · "),
+            items: shown.slice(0, 500).map(row => remoteRow(row)),
+            settings: [
+                { key: "view", type: "choice", label: qsTr("Show"), value: remoteView,
+                  options: [{ value: "problems", label: qsTr("Needs a look") }, { value: "movies", label: qsTr("Movies") }, { value: "shows", label: qsTr("Shows") }] },
+                { key: "library", type: "choice", label: qsTr("Library"), value: remoteLibrary, options: all },
+                { key: "collection", type: "choice", label: qsTr("Collection"), value: remoteCollection,
+                  options: [{ value: "*", label: qsTr("All collections") }, { value: "", label: qsTr("Not in a collection") }]
+                      .concat(collections.map(name => ({ value: name, label: name }))) },
+                { key: "search", type: "text", label: qsTr("Search"), value: remoteSearch, placeholder: qsTr("Titles or years…") },
+                { key: "metadata", type: "choice", label: qsTr("After the file scan, read metadata from"), value: metadataMode || "off",
+                  options: metadataModes.map(entry => ({ value: entry.value, label: entry.label })) },
+                { key: "mediaDetails", type: "switch", label: qsTr("Read video, audio, and subtitle details"), value: detailsOn },
+                { key: "flagQualities", type: "switch", label: qsTr("Flag movies and episodes kept in more than one quality"), value: flagQualities },
+                { key: "flagParts", type: "switch", label: qsTr("Flag movies and episodes split into parts"), value: flagParts },
+                { key: "backups", type: "switch", label: qsTr("Back up the library before each scan"), value: backupsOn }
+            ],
+            actions: [
+                { key: "scan", label: hasLibrary ? qsTr("Scan again") : qsTr("Scan library"), primary: true, enabled: supported && !busy },
+                { key: "scanAll", label: qsTr("Read everything again"), enabled: supported && !busy && hasLibrary,
+                  confirm: qsTr("Read every folder and artwork file again, not just those that changed?") },
+                { key: "readNow", label: qsTr("Read metadata and details now"), enabled: supported && !busy && hasLibrary && (metadataOn || detailsOn) },
+                { key: "send", label: qsTr("Send selected to MediaFlo's queue"), items: true, enabled: shown.length > 0 },
+                { key: "sendShown", label: qsTr("Send all shown to MediaFlo's queue"), enabled: shown.length > 0,
+                  confirm: qsTr("Send the files of everything shown to MediaFlo's queue?") },
+                { key: "backUp", label: qsTr("Back up now"), enabled: supported && !busy && hasLibrary }
+            ]
+        }
+    }
+    onRemoteDescriptionChanged: if (remoteControl) host.setRemote(remoteDescription)
+
+    // Requests are read when MediaFlo's state changes, not from the `job` binding: what a request changes in MediaFlo
+    // while that binding updates would be lost.
+    Connections {
+        target: root.remoteControl ? root.host : null
+        function onChanged() { root.handleRemote(root.host.state) }
+    }
+
+    // The files a remote row stands for: a problem's files, or every video of a title.
+    function remoteFiles(row) {
+        if (row.issue)
+            return issuesFiles([row.issue], row.title)
+        let full = null
+        try {
+            full = JSON.parse(host.queryAction("title", { key: row.title.key }) || "null")
+        } catch (error) {
+            full = null
+        }
+        return full ? titleFiles(full, false) : []
+    }
+
+    function handleRemote(state) {
+        const request = state.remoteRequest || ({ serial: 0 })
+        if (request.serial <= handledRemote)
+            return
+        handledRemote = request.serial
+        const key = request.key
+        let ok = true
+        let message = ""
+        if (request.kind === "setting") {
+            if (key === "view")
+                remoteView = String(request.value)
+            else if (key === "library")
+                remoteLibrary = String(request.value)
+            else if (key === "collection")
+                remoteCollection = String(request.value)
+            else if (key === "search")
+                remoteSearch = String(request.value || "")
+            else if (key === "metadata")
+                chooseMetadata(String(request.value))
+            else if (["mediaDetails", "flagQualities", "flagParts", "backups"].indexOf(key) >= 0) {
+                const changes = {}
+                changes[key] = request.value === true
+                save(changes)
+            } else
+                ok = false
+        } else if (key === "scan" || key === "scanAll") {
+            scan(key === "scanAll")
+            ok = scanning || wasScanning
+        } else if (key === "readNow") {
+            readMetadata(false)
+            ok = wasScanning
+        } else if (key === "backUp") {
+            backUpNow()
+            ok = wasScanning
+        } else if (key === "send" || key === "sendShown") {
+            const rows = key === "send" ? remoteRows.filter(row => request.items.indexOf(row.id) >= 0) : remoteRows.slice(0, 500)
+            const paths = [].concat(...rows.map(row => remoteFiles(row)))
+            const unique = paths.filter((path, index) => path && paths.indexOf(path) === index)
+            ok = unique.length > 0 && typeof host.addFiles === "function" && host.addFiles(unique)
+            message = ok ? count(unique.length, qsTr("Sent %1 file to MediaFlo's queue."), qsTr("Sent %1 files to MediaFlo's queue."))
+                         : unique.length ? qsTr("MediaFlo couldn't take the files now. Try again once it's done with what it's doing.")
+                                         : qsTr("Those have no files to send.")
+        } else
+            ok = false
+        if (!ok && !message)
+            message = scanning ? qsTr("Stacks is busy. Try again when it's done.") : qsTr("Stacks couldn't do that now.")
+        host.remoteDone(request.serial, ok, message)
+    }
+
     function sendToMediaFlo(paths) {
         const unique = paths.filter((path, index) => path && paths.indexOf(path) === index)
         if (!unique.length || !host || typeof host.addFiles !== "function")
@@ -639,6 +796,10 @@ Rectangle {
     Component.onCompleted: {
         load()
         loadCache()
+        if (remoteControl) {
+            handledRemote = (job.remoteRequest || { serial: 0 }).serial
+            host.setRemote(remoteDescription)
+        }
         // A scan more than a day old is read again, unless that's turned off.
         // A library read in another language is read again, so its problems are in this one.
         if (supported && (!hasLibrary || library.marker && library.marker !== qsTr("Missing episodes")

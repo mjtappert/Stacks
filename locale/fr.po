@@ -1045,3 +1045,30 @@ msgstr "S{season:02d}E{episode:02d} est en plusieurs parties ; voici la partie {
 
 msgid "{title} is in {count} parts; this is part {number}."
 msgstr "{title} est en {count} parties ; voici la partie {number}."
+
+msgid "Read every folder and artwork file again, not just those that changed?"
+msgstr "Relire tous les dossiers et fichiers d’images, pas seulement ceux qui ont changé ?"
+
+msgid "Read metadata and details now"
+msgstr "Lire les métadonnées et les détails maintenant"
+
+msgid "Send all shown to MediaFlo's queue"
+msgstr "Envoyer tout ce qui est affiché dans la file de MediaFlo"
+
+msgid "Send selected to MediaFlo's queue"
+msgstr "Envoyer la sélection dans la file de MediaFlo"
+
+msgid "Send the files of everything shown to MediaFlo's queue?"
+msgstr "Envoyer les fichiers de tout ce qui est affiché dans la file de MediaFlo ?"
+
+msgid "Stacks couldn't do that now."
+msgstr "Stacks n’a pas pu le faire pour l’instant."
+
+msgid "Stacks is busy. Try again when it's done."
+msgstr "Stacks est occupé. Réessayez quand il aura fini."
+
+msgid "Those have no files to send."
+msgstr "Il n’y a pas de fichiers à envoyer."
+
+msgid "first 500 of %1 shown"
+msgstr "500 premiers sur %1 affichés"

@@ -882,6 +882,47 @@ class WindowTests(unittest.TestCase):
         self.pump(0.05)
         self.assertNotIn("parts", [row["issue"]["kind"] for row in self.evaluate("root.problems")])
 
+    def remote(self):
+        if "remoteControl" not in self.dialog.state:
+            self.skipTest("this MediaFlo has no Remote control")
+        self.wait_for_scan()
+        self.pump(0.1)
+        return self.dialog.remote_panel
+
+    def test_mediaflo_remote_lists_what_needs_a_look_and_filters_it(self):
+        panel = self.remote()
+        self.assertIn("3 movies · 2 shows", panel["summary"])
+        self.assertEqual(len(panel["items"]), len(self.evaluate("root.problems")))
+        self.assertTrue(all(item["level"] == "warning" for item in panel["items"]))
+        self.assertEqual(self.dialog.remote_request({"setting": "view", "value": "movies"})[0], True)
+        self.pump(0.05)
+        titles = [item["title"] for item in self.dialog.remote_panel["items"]]
+        self.assertEqual(titles, ["Arrival (2016)", "Dune (2021)", "Lantern Bay (2011)"])
+        self.dialog.remote_request({"setting": "search", "value": "dune"})
+        self.pump(0.05)
+        self.assertEqual([item["title"] for item in self.dialog.remote_panel["items"]], ["Dune (2021)"])
+        # The window on this computer is left as it was.
+        self.assertEqual((self.evaluate("root.page"), self.evaluate("root.search")), (0, ""))
+        self.assertFalse(self.dialog.remote_request({"setting": "view", "value": "nonsense"})[0])
+
+    def test_mediaflo_remote_sends_files_to_the_queue_and_scans(self):
+        self.remote()
+        self.dialog.remote_request({"setting": "view", "value": "movies"})
+        self.dialog.remote_request({"setting": "search", "value": "dune"})
+        self.pump(0.05)
+        dune = self.dialog.remote_panel["items"][0]["id"]
+        ok, message = self.dialog.remote_request({"action": "send", "items": [dune]})
+        self.assertTrue(ok, message)
+        self.assertIn(str(self.root / "Movies/Kids/Dune (2021)/Dune (2021).mp4"), self.added)
+        self.assertTrue(message.startswith("Sent "))
+        ok, message = self.dialog.remote_request({"action": "scan"})
+        self.assertTrue(ok, message)
+        self.wait_for_scan()
+        # A setting changed from there is saved as it is here.
+        self.assertTrue(self.dialog.remote_request({"setting": "flagParts", "value": False})[0])
+        self.pump(0.05)
+        self.assertFalse(self.evaluate("root.flagParts"))
+
     def test_artwork_on_windows_is_found_by_address(self):
         self.assertEqual(self.evaluate("root.fileUrl('V:\\\\movies\\\\General\\\\Heat (1995)\\\\poster.jpg')"),
                          "file:///V:/movies/General/Heat%20(1995)/poster.jpg")
